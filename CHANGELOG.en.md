@@ -4,6 +4,26 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.7.2] - 2026-12-04
+
+### ✨ Added
+
+- **Git changes marked in the Files panel**
+  - Changed files show a status letter (`M` `A` `D` `R` `?` `U`) and are colored by status; folders show how many changes they contain
+  - Works for local and SSH sessions, using the same data as the changes panel with no extra requests
+- **"Changed only" filter in the Files panel**
+  - Shows only changed files and their folders, with deleted files struck through; the setting is remembered
+- **"View changes" in the file context menu**: opens the changes panel at that file's diff
+- **Notice when a Claude request fails**: on an API error (such as rate limiting or a server error) the session returns to idle and a notification shows the reason
+  - Click "Update" for the Claude integration in Settings
+
+### 🐛 Fixed
+
+- **The sidebar no longer shows "Done" as "Confirm"**
+- **Clicking the terminal or switching windows no longer turns "Confirm" into "Thinking"**
+- **Session status is corrected even with the window closed**: "Thinking" after interrupting with `Esc` no longer waits for the window to be open
+- **Status changes are written to the background service log** for troubleshooting
+
 ## [0.7.1] - 2026-11-27
 
 ### ✨ Added
@@ -310,7 +330,8 @@ First release.
 
 - Multi-session terminal whose sessions are held by the background service `tetherd`, with notifications, Claude Code integration, SSH remote sessions, a file tree with transfers and Markdown preview, and detachable session windows.
 
-[Unreleased]: https://github.com/tongxin-77/tether/compare/v0.7.1...HEAD
+[Unreleased]: https://github.com/tongxin-77/tether/compare/v0.7.2...HEAD
+[0.7.2]: https://github.com/tongxin-77/tether/releases/tag/v0.7.2
 [0.7.1]: https://github.com/tongxin-77/tether/releases/tag/v0.7.1
 [0.7.0]: https://github.com/tongxin-77/tether/releases/tag/v0.7.0
 [0.6.0]: https://github.com/tongxin-77/tether/releases/tag/v0.6.0
