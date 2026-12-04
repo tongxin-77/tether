@@ -73,6 +73,7 @@ const store = createStore<AppState>({
   disconnected: false,
   changesOpen: false,
   changesWs: null,
+  changesSel: null,
   ...readPrefs(),
 });
 const app = createApp(store, send);

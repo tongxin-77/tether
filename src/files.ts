@@ -14,7 +14,9 @@ import type { SessionInfo } from "./protocol";
 import { type Component, type Ctx, html } from "./ui/component";
 import { ask, type MenuItem, showMenu } from "./ui/dialogs";
 import { overlay } from "./ui/layout";
-import { activeSession } from "./ui/store";
+import { type AppState, type Store, activeSession, shallow } from "./ui/store";
+import { CHANGE_LETTER, type ChangeNode, type FileMark, changeTree, dirCounts, mapChanges, markOf } from "./file-changes";
+import { groupSessions } from "./workspace";
 // 本文件中 t 多为目录树（Tree）变量，词条函数以 tr 引入
 import { type MessageKey, fmtDateTime, fmtNum, onLocaleChange, t as tr, tn } from "./i18n";
 
@@ -120,6 +122,8 @@ interface Tree {
   /** 选中项（Ctrl 单击增减、Shift 单击同一目录内连选）；anchor 为最近单击的项，作连选起点与 Ctrl+V 目标 */
   selected: Set<string>;
   anchor?: string;
+  /** 「只看变更」时收起的目录（默认全部展开；未跟踪的整个目录仍按 expanded，默认收起） */
+  collapsed: Set<string>;
   /** 缓存内容对应的身份（是否 root）；身份变化时清空缓存重新读取 */
   asRoot?: boolean;
 }
@@ -134,8 +138,16 @@ interface Clip {
 type Reply = { entries?: FsEntry[]; path?: string; file?: FsText; saved?: { conflict: boolean; mtime: number; size: number }; error?: string | null };
 type Conflict = "overwrite" | "skip" | "keep";
 
+/** 当前目录所在仓库的变更：key 为工作区 key，marks / counts 见 file-changes.ts */
+interface GitView {
+  key: string;
+  marks: Map<string, FileMark>;
+  counts: Map<string, number>;
+}
+
 const STORE_KEY = "tether.files.open";
 const WIDTH_KEY = "tether.files.width";
+const ONLY_KEY = "tether.files.onlyChanges";
 const FOLDER_SVG = icon("folder", "fs-icon");
 const FOLDER_OPEN_SVG = icon("folder-open", "fs-icon");
 const FILE_SVG = icon("file", "fs-icon");
@@ -174,6 +186,12 @@ const rootHints = new Set<number>();
 let rootPending = false;
 let dropEl: HTMLElement | undefined;
 let clip: Clip | undefined;
+let store: Store<AppState>;
+let onlyBtn: HTMLButtonElement;
+/** 「只看变更」开关 */
+let onlyChanges = false;
+/** 上次渲染时当前目录的变更（右键「查看变更」用） */
+let git: GitView | undefined;
 
 export function createFiles(ctx: Ctx): FilesPanel {
   panel = html(`    <aside id="files">
@@ -185,6 +203,7 @@ export function createFiles(ctx: Ctx): FilesPanel {
           <span id="fs-title" data-i18n="files.title"></span>
           <span id="fs-root-tag" hidden>root</span>
           <button id="fs-root" class="fs-btn" hidden></button>
+          <button id="fs-only" class="fs-btn">${icon("file-diff")}</button>
           <button id="fs-up" class="fs-btn" data-i18n-title="files.up"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 7-7 7 7"/><path d="M12 19V5"/></svg></button>
           <button id="fs-refresh" class="fs-btn" data-i18n-title="common.refresh"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg></button>
           <button id="fs-toggle" class="fs-btn"></button>
@@ -220,6 +239,8 @@ export function createFiles(ctx: Ctx): FilesPanel {
   rootTag = $("fs-root-tag");
   rootBanner = $("fs-root-banner");
   rootHint = $("fs-root-hint");
+  onlyBtn = $("fs-only");
+  store = ctx.store;
   const { actions } = ctx;
   deps = {
     send: ctx.send,
@@ -231,10 +252,21 @@ export function createFiles(ctx: Ctx): FilesPanel {
   };
   try {
     opened = localStorage.getItem(STORE_KEY) !== "0";
+    onlyChanges = localStorage.getItem(ONLY_KEY) === "1";
   } catch {}
   applyOpened();
   initResize();
   onLocaleChange(applyOpened);
+  // 变更数据随 changes-refresher 更新（不另外轮询）
+  store.select((st) => [st.changes, st.roots], render, shallow);
+
+  onlyBtn.addEventListener("click", () => {
+    onlyChanges = !onlyChanges;
+    try {
+      localStorage.setItem(ONLY_KEY, onlyChanges ? "1" : "0");
+    } catch {}
+    render();
+  });
 
   toggleBtn.addEventListener("click", () => {
     opened = !opened;
@@ -282,7 +314,8 @@ export function createFiles(ctx: Ctx): FilesPanel {
     else {
       select(t, path);
       if (row.dataset.dir) {
-        if (!t.expanded.delete(path)) t.expanded.add(path);
+        const set = row.dataset.chain ? t.collapsed : t.expanded;
+        if (!set.delete(path)) set.add(path);
       }
     }
     render();
@@ -313,6 +346,7 @@ export function createFiles(ctx: Ctx): FilesPanel {
     if (!s || !row) return;
     const path = row.dataset.path!;
     if (row.dataset.dir) enter(s, path);
+    else if (row.dataset.gone) return;
     else if (previewKind(path)) preview(s, path);
     else openFile(s, path, isHtml(path) ? "browser" : "default");
   });
@@ -441,7 +475,7 @@ function applyOpened() {
 function tree(s: FsSession): Tree {
   let t = trees.get(s.id);
   if (!t) {
-    t = { root: s.cwd, expanded: new Set(), cache: new Map(), loading: new Set(), notDir: new Set(), selected: new Set() };
+    t = { root: s.cwd, expanded: new Set(), cache: new Map(), loading: new Set(), notDir: new Set(), selected: new Set(), collapsed: new Set() };
     trees.set(s.id, t);
   }
   return t;
@@ -629,6 +663,9 @@ function render() {
   if (!opened) return;
   const s = deps.active();
   renderRoot(s);
+  onlyBtn.classList.toggle("on", onlyChanges);
+  onlyBtn.setAttribute("aria-pressed", String(onlyChanges));
+  onlyBtn.title = tr(onlyChanges ? "files.showAll" : "files.onlyChanges");
   if (!s) {
     pathEl.textContent = "";
     pathEl.title = "";
@@ -645,8 +682,11 @@ function render() {
   }
   t.asRoot = asRoot;
   upBtn.disabled = parentOf(s, t.root) === null;
+  git = gitView(s, t.root);
   const scroll = treeEl.scrollTop;
-  treeEl.replaceChildren(...rows(s, t, t.root, 0));
+  if (!onlyChanges) treeEl.replaceChildren(...rows(s, t, t.root, 0));
+  else if (!git?.marks.size) treeEl.replaceChildren(note(tr(git ? "files.noChanges" : "files.notRepo"), 0));
+  else treeEl.replaceChildren(...changeRows(s, t, changeTree(git.marks), 0));
   treeEl.scrollTop = scroll;
   // 地址栏：选中单个文件夹时显示该文件夹，否则显示当前浏览目录
   const shown = selectedDir(t) ?? t.root;
@@ -683,10 +723,73 @@ function rows(s: FsSession, t: Tree, dir: string, depth: number): HTMLElement[] 
     const path = join(s, dir, e.name);
     const folder = e.isDir || (e.isLink && !t.notDir.has(path));
     const expanded = folder && t.expanded.has(path);
-    out.push(row(t, e, path, depth, folder, expanded));
+    const el = row(t, e, path, depth, folder, expanded);
+    if (git) {
+      const rel = relOf(t.root, path);
+      decorate(el, markOf(git.marks, rel), git.counts.get(rel));
+    }
+    out.push(el);
     if (expanded) out.push(...rows(s, t, path, depth + 1));
   }
   return out;
+}
+
+/** 「只看变更」的树：变更文件与其目录链（目录默认展开，按 collapsed 收起）；删除的文件加删除线、不可预览；
+ *  未跟踪的整个目录按普通目录展开（内容从文件系统读取） */
+function changeRows(s: FsSession, t: Tree, nodes: ChangeNode[], depth: number): HTMLElement[] {
+  const out: HTMLElement[] = [];
+  for (const n of nodes) {
+    const path = n.rel.split("/").reduce((d, name) => join(s, d, name), t.root);
+    const chain = n.isDir && !n.mark;
+    const expanded = n.isDir && (chain ? !t.collapsed.has(path) : t.expanded.has(path));
+    const el = row(t, { name: n.name, isDir: n.isDir, isLink: false, size: 0, mtime: 0 }, path, depth, n.isDir, expanded);
+    el.title = n.rel;
+    if (chain) el.dataset.chain = "1";
+    if (n.mark?.kind === "deleted") el.dataset.gone = "1";
+    decorate(el, n.mark, chain ? git?.counts.get(n.rel) : undefined);
+    out.push(el);
+    if (expanded) out.push(...(chain ? changeRows(s, t, n.children, depth + 1) : rows(s, t, path, depth + 1)));
+  }
+  return out;
+}
+
+/** 当前目录所在仓库的变更：在同一位置（本地 / 同一主机）的工作区里找仓库根包含 dir 的（嵌套仓库取最深的）；不在任何仓库里为 undefined */
+function gitView(s: FsSession, dir: string): GitView | undefined {
+  if (dir === "") return undefined;
+  const st = store.get();
+  const host = s.hostId ?? s.host;
+  let best: { key: string; root: string; marks: Map<string, FileMark> } | undefined;
+  for (const w of groupSessions(st.sessions, st.roots)) {
+    const same = s.host === null ? w.host === null : w.sessions.some((x) => x.host !== null && (x.hostId ?? x.host) === host);
+    const cs = same ? st.changes.get(w.key) : undefined;
+    const marks = cs && mapChanges(cs, dir);
+    if (cs && marks && (!best || cs.root.length > best.root.length)) best = { key: w.key, root: cs.root, marks };
+  }
+  return best && { key: best.key, marks: best.marks, counts: dirCounts(best.marks) };
+}
+
+/** 树中路径相对当前目录的部分（`/` 分隔） */
+function relOf(root: string, path: string) {
+  return path.slice(root.length).replace(/^[\\/]/, "").replace(/\\/g, "/");
+}
+
+/** 变更标注：文件（与未跟踪的目录）名称按状态着色并在后面加状态字母，含变更的目录显示变更数 */
+function decorate(el: HTMLElement, m: FileMark | undefined, count = 0) {
+  if (m) {
+    el.classList.add(`git-${m.kind}`);
+    el.dataset.git = m.path;
+    const tag = document.createElement("span");
+    tag.className = "fs-git";
+    tag.textContent = CHANGE_LETTER[m.kind];
+    el.append(tag);
+    el.title += `\n${tr(`changes.kind.${m.kind}` as MessageKey)}${m.orig ? `  ${m.orig} → ${m.path}` : ""}`;
+  } else if (count) {
+    const n = document.createElement("span");
+    n.className = "fs-git-n";
+    n.textContent = String(count);
+    el.append(n);
+    el.title += `\n${tn("files.changesIn", count)}`;
+  }
 }
 
 /** 该路径是否为（未确认是目录的）远程符号链接 */
@@ -776,6 +879,10 @@ function menuItems(s: FsSession, t: Tree, row: HTMLElement | undefined, pasteCou
     ];
   }
   const path = row.dataset.path!;
+  const repoPath = row.dataset.git;
+  const view: MenuItem[] = repoPath !== undefined && git ? [[tr("files.viewChange"), () => viewChange(git!.key, repoPath)], null] : [];
+  // 已删除的文件（只看变更时列出）：只能查看变更、复制路径
+  if (row.dataset.gone) return [...view, copy(path)];
   const common: MenuItem[] = [
     [n > 1 ? tn("files.sendToClaudeN", n) : tr("files.sendToClaude"), () => sendToClaude(s, t)],
     [tr("files.downloadTo"), () => download(s, path)],
@@ -799,11 +906,12 @@ function menuItems(s: FsSession, t: Tree, row: HTMLElement | undefined, pasteCou
           : isHtml(path)
             ? [[tr("files.openBrowser"), () => openFile(s, path, "browser")], [openDefault, () => openFile(s, path)], asText]
             : [[tr("files.open"), () => openFile(s, path)], asText];
-    return [...open, ...common];
+    return [...open, ...(view.length ? [null, ...view] : []), ...common];
   }
   return [
     [tr("files.enterFolder"), () => enter(s, path)],
     null,
+    ...view,
     [newFolder, () => create(s, t, path, false)],
     [newFile, () => create(s, t, path, true)],
     null,
@@ -927,6 +1035,11 @@ async function upload(s: FsSession, dir: string, paths: string[]) {
 function sendToClaude(s: FsSession, t: Tree) {
   const paths = [...treeEl.querySelectorAll<HTMLElement>(".fs-row")].map((r) => r.dataset.path!).filter((p) => t.selected.has(p));
   if (paths.length) deps.paste(claudeMentions(paths, s.cwd, isRemote(s)));
+}
+
+/** 打开变更面板并选中该文件（工作区 key + 相对仓库根的路径），经 store 交给变更面板 */
+function viewChange(key: string, repoPath: string) {
+  store.set({ changesWs: key, changesSel: repoPath, changesOpen: true });
 }
 
 function newSessionAt(s: FsSession, dir: string) {

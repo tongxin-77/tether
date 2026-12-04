@@ -436,12 +436,24 @@ export function createChangesPanel(ctx: Ctx, git: GitSource): Component {
     handle.addEventListener("pointerup", onUp);
   });
 
+  // 别处（文件栏「查看变更」）要求选中某文件：切到「未提交」并选中，随后清空请求；须先于下面的打开处理，打开时即按它渲染
+  store.select(
+    (s) => s.changesSel,
+    (path) => {
+      if (path === null) return;
+      tab = "work";
+      sel = path;
+      store.set({ changesSel: null });
+      if (!root.hidden) select(path);
+    },
+  );
   store.select(
     (s) => s.changesOpen,
     (open) => {
       root.hidden = !open;
       if (open) {
         render();
+        list.querySelector(".tr.on")?.scrollIntoView({ block: "nearest" });
         list.focus();
       } else {
         esc(false);

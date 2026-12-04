@@ -1233,6 +1233,15 @@ svg.fs-icon { width: 15px; height: 15px; color: var(--text-3); }
 .fs-row.link .fs-name { font-style: italic; }
 .fs-note { padding-top: 4px; padding-bottom: 4px; font-size: calc(12px + var(--font-adj)); white-space: nowrap; color: var(--text-3); }
 .fs-note.error { white-space: normal; word-break: break-all; color: var(--danger); }
+/* git 变更标注（参照 VS Code：修改黄、新增 / 未跟踪绿、删除 / 冲突红；重命名同变更面板用 special）；含变更的目录显示变更数 */
+#fs-only.on { color: var(--accent); background: var(--accent-soft); }
+.fs-git, .fs-git-n { flex-shrink: 0; margin-left: auto; font-family: var(--f-mono); font-size: calc(11px + var(--font-adj)); font-weight: 700; }
+.fs-git-n { min-width: 18px; padding: 0 5px; line-height: 16px; text-align: center; color: var(--warning-text); background: var(--warning-soft); border-radius: 99px; }
+.fs-row.git-modified :is(.fs-name, .fs-git) { color: var(--warning-text); }
+.fs-row:is(.git-added, .git-untracked) :is(.fs-name, .fs-git) { color: var(--success-text); }
+.fs-row:is(.git-deleted, .git-conflict) :is(.fs-name, .fs-git) { color: var(--danger); }
+.fs-row.git-renamed :is(.fs-name, .fs-git) { color: var(--special); }
+.fs-row.git-deleted .fs-name { text-decoration: line-through; }
 /* 拖入上传时的目标高亮 */
 #fs-tree.drop, .fs-row.drop { outline: 2px dashed var(--accent); outline-offset: -2px; background: var(--accent-soft); }
 
