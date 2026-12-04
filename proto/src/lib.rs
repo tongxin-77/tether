@@ -627,6 +627,12 @@ pub enum ClientMsg {
         /// SessionStart 的 source（startup / resume / clear / compact）
         #[serde(default)]
         source: Option<String>,
+        /// StopFailure 的 error（错误类型：rate_limit / server_error / unknown 等）
+        #[serde(default)]
+        error: Option<String>,
+        /// StopFailure 的错误说明：hook JSON 的 error_details，缺失时取 last_assistant_message（界面上显示的错误文本）
+        #[serde(default)]
+        error_details: Option<String>,
     },
     /// 查询 Claude Code 集成状态，daemon 回 ClaudeHooks
     GetClaudeHooks,

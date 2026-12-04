@@ -73,6 +73,7 @@ pub static TABLE: &[Entry] = &[
     ("notify.attention", ["会话需要你的关注", "Session needs your attention", "工作階段需要你的注意", "セッションが対応を待っています"]),
     ("notify.claude_attention", ["Claude 需要你的关注", "Claude needs your attention", "Claude 需要你的注意", "Claude が対応を待っています"]),
     ("notify.task_done", ["任务已完成", "Task completed", "任務已完成", "タスクが完了しました"]),
+    ("notify.stop_failure", ["Claude 因错误中止：{error}", "Claude stopped due to an error: {error}", "Claude 因錯誤中止：{error}", "Claude がエラーで停止しました：{error}"]),
     // ---------------- 会话 / 设置 ----------------
     ("session.save_config_failed", ["保存配置失败：{error}", "Failed to save settings: {error}", "儲存設定失敗：{error}", "設定を保存できませんでした：{error}"]),
     ("session.save_password_failed", ["保存密码失败：{error}", "Failed to save password: {error}", "儲存密碼失敗：{error}", "パスワードを保存できませんでした：{error}"]),

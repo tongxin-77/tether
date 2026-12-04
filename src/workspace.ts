@@ -78,11 +78,12 @@ export function groupSessions(sessions: readonly SessionInfo[], roots: Roots): W
   return [...groups.values()];
 }
 
+/** 有 Claude 状态时以它为准：daemon 在 Stop 等带通知的事件上也会把 status 置为 waiting（用于通知与未读），不代表在等确认 */
 export function rowState(s: SessionInfo): RowState {
   if (s.status === "exited") return "exited";
-  if (s.status === "waiting" || s.claude?.state === "waiting") return "waiting";
   const c = s.claude?.state;
-  return c === "thinking" || c === "background" || c === "done" ? c : "shell";
+  if (!c) return s.status === "waiting" ? "waiting" : "shell";
+  return c === "idle" ? "shell" : c;
 }
 
 /** 会话启动目录相对工作区目录的子路径（就是工作区目录本身或不在其下时为空串），按原始大小写返回 */

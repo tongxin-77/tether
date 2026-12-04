@@ -97,6 +97,13 @@ describe("rowState", () => {
     expect(rowState(s("C:\\", { status: "exited", claude: { state: "thinking", at: 0 } }))).toBe("exited");
   });
 
+  it("有 Claude 状态时优先 Claude 状态：Stop 带通知把 status 置为 waiting 后仍显示完成", () => {
+    expect(rowState(s("C:\\", { status: "waiting", claude: { state: "done", at: 0 } }))).toBe("done");
+    expect(rowState(s("C:\\", { status: "waiting", claude: { state: "idle", at: 0 } }))).toBe("shell");
+    expect(rowState(s("C:\\", { status: "waiting", claude: { state: "thinking", at: 0 } }))).toBe("thinking");
+    expect(rowState(s("C:\\", { status: "waiting", claude: { state: "background", at: 0, count: 1 } }))).toBe("background");
+  });
+
 });
 
 describe("relSubdir", () => {

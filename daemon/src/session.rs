@@ -529,11 +529,95 @@ pub fn dispatch(state: &Shared, conn: u64, msg: ClientMsg) -> bool {
     true
 }
 
+/// 输入是否全由终端自动应答组成（非用户按键）：焦点进出 `CSI I/O`、SGR 鼠标 `CSI < … M/m`、旧式鼠标 `CSI M` + 3 字符、
+/// CPR `CSI … R` / `CSI ? … R`、DA `CSI ? … c` / `CSI > … c`、DECRQM 应答 `CSI (?)… $y`、OSC 颜色查询应答
+/// `OSC n(;n);rgb:… ST/BEL`、DCS 应答（如 XTVERSION）`ESC P … ST`。空输入或夹带任何其它内容时为 false
+fn terminal_reply_only(data: &[u8]) -> bool {
+    let Ok(mut rest) = std::str::from_utf8(data) else { return false };
+    if rest.is_empty() {
+        return false;
+    }
+    while !rest.is_empty() {
+        match reply_len(rest) {
+            Some(n) => rest = &rest[n..],
+            None => return false,
+        }
+    }
+    true
+}
+
+/// s 开头一条终端应答的字节长度；不是应答时为 None
+fn reply_len(s: &str) -> Option<usize> {
+    // 参数部分（数字与分号）的长度
+    let params = |t: &str| t.bytes().take_while(|b| b.is_ascii_digit() || *b == b';').count();
+    if let Some(csi) = s.strip_prefix("\x1b[") {
+        let body = match csi.as_bytes().first()? {
+            b'I' | b'O' => 1,
+            // 旧式鼠标：按钮与坐标各一个字符（坐标大于 95 时 xterm.js 以 UTF-8 多字节字符发送）
+            b'M' => {
+                let xs: Vec<char> = csi[1..].chars().take(3).collect();
+                (xs.len() == 3).then(|| 1 + xs.iter().map(|c| c.len_utf8()).sum::<usize>())?
+            }
+            b'<' => {
+                let n = 1 + params(&csi[1..]);
+                matches!(csi.as_bytes().get(n), Some(b'M' | b'm')).then_some(n + 1)?
+            }
+            prefix @ (b'?' | b'>') => {
+                let n = 1 + params(&csi[1..]);
+                let tail = &csi[n..];
+                if tail.starts_with('c') || (*prefix == b'?' && tail.starts_with('R')) {
+                    n + 1
+                } else if *prefix == b'?' && tail.starts_with("$y") {
+                    n + 2
+                } else {
+                    return None;
+                }
+            }
+            _ => {
+                let n = params(csi);
+                let tail = &csi[n..];
+                if n > 0 && tail.starts_with('R') {
+                    n + 1
+                } else if n > 0 && tail.starts_with("$y") {
+                    n + 2
+                } else {
+                    return None;
+                }
+            }
+        };
+        return Some(2 + body);
+    }
+    // OSC / DCS：取到终止符（BEL 或 ST），OSC 只认颜色查询应答
+    let (osc, body) = match (s.strip_prefix("\x1b]"), s.strip_prefix("\x1bP")) {
+        (Some(b), _) => (true, b),
+        (_, Some(b)) => (false, b),
+        _ => return None,
+    };
+    let (end, term) = body.char_indices().find_map(|(i, c)| match c {
+        '\x07' if osc => Some((i, 1)),
+        '\x1b' => body[i..].starts_with("\x1b\\").then_some((i, 2)),
+        _ => None,
+    })?;
+    let content = &body[..end];
+    if osc {
+        let (head, value) = content.split_once(";rgb:")?;
+        let ok = !head.is_empty() && head.bytes().all(|b| b.is_ascii_digit() || b == b';') && value.bytes().all(|b| b.is_ascii_hexdigit() || b == b'/');
+        if !ok {
+            return None;
+        }
+    }
+    Some(2 + end + term)
+}
+
 /// 写入会话（本地 GUI 与 hub 接管共用）：更新活动时间，等待中的状态回到运行中
 pub fn input(st: &mut State, id: u32, data: &[u8]) {
     let Some(s) = st.sessions.get_mut(&id) else { return };
     s.backend.write(data);
     s.info.last_activity_at = now_ms();
+    // 终端自动应答（焦点进出、鼠标上报、CPR 等）不是用户作答，不改变等待状态
+    if terminal_reply_only(data) {
+        return;
+    }
     let mut changed = s.info.status == Status::Waiting;
     if changed {
         s.info.status = Status::Running;
@@ -544,6 +628,7 @@ pub fn input(st: &mut State, id: u32, data: &[u8]) {
             0 => claude_state(ClaudeStatus::Thinking, None, None),
             n => claude_state(ClaudeStatus::Background, None, Some(n)),
         };
+        log!("Claude 按键：会话 #{id} Waiting -> {:?}", c.state);
         changed = true;
     }
     if changed {
@@ -571,13 +656,13 @@ pub fn history(st: &State, id: u32) -> Option<String> {
     Some(B64.encode(s.parser.callbacks().history.render(s.parser.screen())))
 }
 
-/// 未退出的本地会话及其 shell pid（内存占用采样用）
-pub fn local_pids(st: &State) -> Vec<(u32, u32)> {
+/// 未退出的本地会话、其 shell pid 及是否有 Claude 状态（内存占用采样与 Claude 状态纠偏用）
+pub fn local_pids(st: &State) -> Vec<(u32, u32, bool)> {
     st.sessions
         .iter()
         .filter(|(_, s)| s.info.status != Status::Exited)
         .filter_map(|(&id, s)| match s.backend {
-            Backend::Local { pid: Some(pid), .. } => Some((id, pid)),
+            Backend::Local { pid: Some(pid), .. } => Some((id, pid, s.info.claude.is_some())),
             _ => None,
         })
         .collect()
@@ -604,14 +689,14 @@ pub fn check_claude(st: &mut State, alive: &[(u32, bool, Option<ClaudeIdle>)]) {
             && *at > c.at
             && s.agents.session.as_ref().is_none_or(|cur| cur == sid)
         {
-            log!("会话 #{id}：思考中后 Claude 已空闲（未收到 Stop，多为 Esc 中断），回到空闲");
+            log!("Claude 采样：会话 #{id} Thinking -> Idle（思考中后 Claude 已空闲，未收到 Stop，多为 Esc 中断）");
             *c = claude_state(ClaudeStatus::Idle, None, None);
             changed = true;
         }
         if !claude_gone(&mut s.claude_missing, s.info.claude.is_some(), present) {
             continue;
         }
-        log!("会话 #{id}：Claude 进程已不在（未收到 SessionEnd），清除 Claude 状态并复位终端模式");
+        log!("Claude 采样：会话 #{id} {:?} -> None（Claude 进程已不在，未收到 SessionEnd；复位终端模式）", s.info.claude.as_ref().map(|c| c.state));
         // 同 step 的 SessionEnd：保留 session，该对话迟到的事件仍按过期丢弃
         s.agents = Agents { session: s.agents.session.take(), ..Agents::default() };
         s.info.claude = None;
@@ -1041,6 +1126,8 @@ pub fn claude_event(state: &Shared, ev: ClientMsg) {
         claude_session,
         reason,
         source,
+        error,
+        error_details,
         ..
     } = &ev
     else {
@@ -1052,6 +1139,9 @@ pub fn claude_event(state: &Shared, ev: ClientMsg) {
         "Claude hook：会话 #{id} {event} source={source:?} reason={reason:?} type={notification_type:?} bg={background:?}[{}] prompt={prompt:?} agent={agent_id:?}/{agent_type:?} sid={sid}",
         tasks.as_deref().unwrap_or_default()
     );
+    if event == "StopFailure" {
+        log!("Claude hook：会话 #{id} StopFailure error={error:?} details={error_details:?}");
+    }
     let mut guard = state.lock().unwrap();
     let st = &mut *guard;
     let Some(s) = st.sessions.get_mut(&id) else { return };
@@ -1210,7 +1300,9 @@ fn agents_bg(a: &mut Agents, n: u32, teammates: &[String], subagents: &[String])
 }
 
 fn step(prev: Option<ClaudeStatus>, a: &mut Agents, ev: &ClientMsg) -> Option<Step> {
-    let ClientMsg::ClaudeEvent { event, message, notification_type, agent_id, agent_type, background, teammates, subagents, prompt, claude_session, source, .. } = ev
+    let ClientMsg::ClaudeEvent {
+        event, message, notification_type, agent_id, agent_type, background, teammates, subagents, prompt, claude_session, source, error, error_details, ..
+    } = ev
     else {
         return None;
     };
@@ -1296,6 +1388,11 @@ fn step(prev: Option<ClaudeStatus>, a: &mut Agents, ev: &ClientMsg) -> Option<St
             }
             Some(Step { next: Some(ClaudeStatus::Done), message: None, body: Some(tr!("notify.task_done")) })
         }
+        // API 错误结束本轮（代替 Stop）：回到空闲，并提示错误（说明优先，缺失时用错误类型）
+        "StopFailure" => {
+            let error = error_details.as_deref().or(error.as_deref()).filter(|e| !e.trim().is_empty()).unwrap_or("unknown");
+            Some(Step { next: Some(ClaudeStatus::Idle), message: None, body: Some(tr!("notify.stop_failure", error = error)) })
+        }
         "Notification" => {
             let message = message.clone().filter(|m| !m.trim().is_empty());
             match notification_type.as_deref() {
@@ -1349,6 +1446,8 @@ mod tests {
                 reason: None,
                 permission_mode: None,
                 source: None,
+                error: None,
+                error_details: None,
             };
             self.apply(&ev)
         }
@@ -1465,6 +1564,8 @@ mod tests {
             reason: None,
             permission_mode: None,
             source: None,
+            error: None,
+            error_details: None,
         };
         assert_eq!(step(s.state, &mut s.agents, &idle), None);
     }
@@ -1489,6 +1590,8 @@ mod tests {
             reason: None,
             permission_mode: None,
             source: None,
+            error: None,
+            error_details: None,
         };
         // Esc 中断后没有 Stop（停在 Thinking）、刚启动未提问（Idle）：空闲提醒转为 Idle，不通知
         for prev in [Some(Thinking), Some(Idle), Some(Waiting), None] {
@@ -1560,6 +1663,8 @@ mod tests {
             reason: reason.map(Into::into),
             permission_mode: mode.map(Into::into),
             source: None,
+            error: None,
+            error_details: None,
         }
     }
 
@@ -2055,5 +2160,88 @@ mod tests {
         assert_eq!(st.sessions[&id].info.claude_title.as_deref(), Some("新标题"));
         update_title(&mut st, id, "a", None, true);
         assert_eq!(st.sessions[&id].info.claude_title, None);
+    }
+
+    /// 终端自动应答（焦点、鼠标、CPR、DA、DECRQM、OSC 颜色、DCS）不算作答；夹带真实按键时照常算
+    #[test]
+    fn terminal_replies_are_not_answers() {
+        for r in [
+            "\x1b[I",
+            "\x1b[O",
+            "\x1b[<0;5;5M",
+            "\x1b[<0;5;5m",
+            "\x1b[<35;120;40M",
+            "\x1b[M #!",
+            "\x1b[M\u{a0}\u{a1}!",
+            "\x1b[12;3R",
+            "\x1b[?12;3R",
+            "\x1b[?1;2c",
+            "\x1b[?62;22c",
+            "\x1b[>0;276;0c",
+            "\x1b[?2004;1$y",
+            "\x1b[12;2$y",
+            "\x1b]11;rgb:1e1e/1e1e/1e1e\x1b\\",
+            "\x1b]10;rgb:ffff/ffff/ffff\x07",
+            "\x1b]4;1;rgb:cd00/0000/0000\x1b\\",
+            "\x1bP>|xterm.js(5.5.0)\x1b\\",
+            "\x1b[I\x1b[<0;5;5M\x1b[O",
+            "\x1b[12;3R\x1b[?1;2c",
+        ] {
+            assert!(terminal_reply_only(r.as_bytes()), "{r:?}");
+        }
+        for k in [
+            "",
+            "1",
+            "\r",
+            "\x1b",
+            "\x1b[A",
+            "\x1b[1;5A",
+            "\x1b[200~text\x1b[201~",
+            "\x1b[I1",
+            "y\x1b[O",
+            "\x1b[<0;5;5M\r",
+            "\x1b[12;3R\x1b[B",
+            "\x1b]11;rgb:1e1e/1e1e/1e1e",
+            "\x1b]0;title\x07",
+            "\x1b[M #",
+            "\x1bP",
+        ] {
+            assert!(!terminal_reply_only(k.as_bytes()), "{k:?}");
+        }
+    }
+
+    /// API 错误结束本轮时 Claude Code 发 StopFailure（不发 Stop）：思考中回到空闲，并以错误信息提示
+    #[test]
+    fn stop_failure_ends_thinking_with_error() {
+        let mut s = Sim::default();
+        s.feed("SessionStart", None, None);
+        assert_eq!(s.feed("UserPromptSubmit", None, None), Some(Thinking));
+        let fail = r#"{"hook_event_name":"StopFailure","session_id":"x","error":"rate_limit","error_details":"429 Too Many Requests","last_assistant_message":"API Error: Rate limit reached"}"#;
+        assert_eq!(s.hook(fail), Some(Idle));
+        assert_eq!(s.toasts.len(), 1);
+        assert!(s.toasts[0].contains("429 Too Many Requests"), "{:?}", s.toasts);
+        // 没有 error_details 时用 last_assistant_message，再没有用 error
+        s.feed("UserPromptSubmit", None, None);
+        assert_eq!(s.hook(r#"{"hook_event_name":"StopFailure","error":"server_error","last_assistant_message":"API Error: Overloaded"}"#), Some(Idle));
+        assert!(s.toasts[1].contains("API Error: Overloaded"), "{:?}", s.toasts);
+        s.feed("UserPromptSubmit", None, None);
+        assert_eq!(s.hook(r#"{"hook_event_name":"StopFailure","error":"unknown"}"#), Some(Idle));
+        assert!(s.toasts[2].contains("unknown"), "{:?}", s.toasts);
+    }
+
+    /// 等待确认时收到终端自动应答（如切换窗口的焦点上报）：保持等待；真实按键才回到思考中
+    #[test]
+    fn input_terminal_reply_keeps_waiting() {
+        let mut st = State::default();
+        let (id, _rx) = test_session(&mut st, 80, 24);
+        let s = st.sessions.get_mut(&id).unwrap();
+        s.info.status = Status::Waiting;
+        s.info.claude = Some(claude_state(Waiting, Some("确认".into()), None));
+        let state = |st: &State| (st.sessions[&id].info.status, st.sessions[&id].info.claude.as_ref().map(|c| c.state));
+        input(&mut st, id, b"\x1b[I");
+        input(&mut st, id, b"\x1b[<0;10;3M\x1b[O");
+        assert_eq!(state(&st), (Status::Waiting, Some(Waiting)));
+        input(&mut st, id, b"\x1b[O1");
+        assert_eq!(state(&st), (Status::Running, Some(Thinking)));
     }
 }

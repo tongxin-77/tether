@@ -13,13 +13,15 @@ use std::{
 use proto::{ClientMsg, ServerMsg};
 use serde_json::{Map, Value, json};
 
-/// 写入的 hook 事件（SubagentStart / SubagentStop 用于跟踪后台子代理；UserPromptExpansion 用于自定义命令 / skill 进入思考中）
-const EVENTS: [&str; 8] = [
+/// 写入的 hook 事件（SubagentStart / SubagentStop 用于跟踪后台子代理；UserPromptExpansion 用于自定义命令 / skill 进入思考中；
+/// StopFailure 为 API 错误结束本轮时代替 Stop 发出）
+const EVENTS: [&str; 9] = [
     "SessionStart",
     "UserPromptSubmit",
     "UserPromptExpansion",
     "Notification",
     "Stop",
+    "StopFailure",
     "SubagentStart",
     "SubagentStop",
     "SessionEnd",
@@ -106,6 +108,8 @@ pub(crate) fn event_msg(session: u32, stdin: &str, arg: Option<String>) -> Optio
         reason: text("reason"),
         permission_mode: text("permission_mode"),
         source: text("source"),
+        error: text("error"),
+        error_details: text("error_details").or_else(|| text("last_assistant_message")).map(|e| e.chars().take(300).collect()),
     })
 }
 
@@ -263,7 +267,7 @@ pub fn disable(path: &Path) -> Result<(), String> {
     write_settings(path, &root, existed)
 }
 
-/// 集成状态 (已启用, 需要更新)：任一事件有 Tether 的 hook 即视为已启用；已启用但缺少部分事件（旧版只写了 5 个）时需要更新
+/// 集成状态 (已启用, 需要更新)：任一事件有 Tether 的 hook 即视为已启用；已启用但缺少部分事件（旧版只写了 5 个 / 8 个）时需要更新
 pub fn installed(path: &Path) -> (bool, bool) {
     let Ok((root, _)) = read_settings(path) else { return (false, false) };
     let has = |e: &str| {
@@ -324,6 +328,8 @@ mod tests {
             assert_eq!(v["hooks"][e][0]["hooks"][0]["type"], "command");
         }
         assert_eq!(backups(&p), 0);
+        // API 错误结束本轮时只有 StopFailure（没有 Stop），须订阅
+        assert_eq!(v["hooks"]["StopFailure"][0]["hooks"][0]["command"], CMD);
         disable(&p).unwrap();
         assert_eq!(read(&p), json!({}));
         assert!(!enabled(&p));

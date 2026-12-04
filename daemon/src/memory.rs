@@ -2,7 +2,8 @@
 //! 与任务管理器“内存”列一致。
 //!
 //! 有 GUI 连接时每 5 秒采样一次，结果与上次推送的不同（或换了 GUI 连接）才以 ServerMsg::Memory 全量推送。
-//! 采样时顺带检查进程树中是否还有 Claude 进程，交给 session::check_claude 发现异常退出（GUI 未连接时不检测，下次采样再纠正）。
+//! 采样时顺带检查进程树中是否还有 Claude 进程，交给 session::check_claude 发现异常退出与 Esc 中断；
+//! 无 GUI 连接时照常每 5 秒检查，但只采有 Claude 状态的会话（没有则不做进程快照）。
 
 use std::{collections::HashSet, time::Duration};
 
@@ -12,7 +13,7 @@ use crate::session::{self, Shared};
 
 const INTERVAL: Duration = Duration::from_secs(5);
 
-/// 启动采样任务（daemon 生命周期内常驻；无 GUI 时只空转计时）
+/// 启动采样任务（daemon 生命周期内常驻）
 pub fn start(state: Shared) {
     tokio::spawn(async move {
         let mut tick = tokio::time::interval(INTERVAL);
@@ -24,10 +25,12 @@ pub fn start(state: Shared) {
                 let st = state.lock().unwrap();
                 if st.gui.is_none() {
                     last = None;
-                    continue;
                 }
-                session::local_pids(&st)
+                targets(st.gui.is_some(), session::local_pids(&st))
             };
+            if roots.is_empty() {
+                continue;
+            }
             let Ok(sampled) = tokio::task::spawn_blocking(move || sample(&roots)).await else { continue };
             let mut st = state.lock().unwrap();
             session::check_claude(&mut st, &sampled.iter().map(|(m, claude, idle)| (m.id, *claude, idle.clone())).collect::<Vec<_>>());
@@ -42,10 +45,17 @@ pub fn start(state: Shared) {
     });
 }
 
+/// 本轮要采样的（会话 id, shell pid, 是否有 Claude 状态）：有 GUI 时全部（显示内存）；否则只为纠正 Claude 状态，
+/// 只采有 Claude 状态的会话
+fn targets(gui: bool, sessions: Vec<(u32, u32, bool)>) -> Vec<(u32, u32, bool)> {
+    sessions.into_iter().filter(|&(_, _, claude)| gui || claude).collect()
+}
+
 /// 采样各会话（会话 id, shell pid）的进程树内存，及树中是否有 Claude 进程；shell 已不存在（或无权访问）的会话不出现在结果中。
 /// Claude 进程：claude.exe（原生安装），或 Claude Code 写有 `<配置目录>\sessions\<pid>.json` 的进程（npm 安装时为 node）。
-/// 第三项为树中首个 Claude 进程的 sessions/<pid>.json 处于 idle 时的 (sessionId, statusUpdatedAt)，供识别 Esc 中断
-fn sample(roots: &[(u32, u32)]) -> Vec<(SessionMemory, bool, Option<session::ClaudeIdle>)> {
+/// 第三项为树中首个 Claude 进程的 sessions/<pid>.json 处于 idle 时的 (sessionId, statusUpdatedAt)，供识别 Esc 中断；
+/// 只对有 Claude 状态的会话（roots 第三项）读该文件
+fn sample(roots: &[(u32, u32, bool)]) -> Vec<(SessionMemory, bool, Option<session::ClaudeIdle>)> {
     if roots.is_empty() {
         return Vec::new();
     }
@@ -54,7 +64,7 @@ fn sample(roots: &[(u32, u32)]) -> Vec<(SessionMemory, bool, Option<session::Cla
     let is_claude = |pid: u32| claude.contains(&pid) || dir.as_ref().is_some_and(|d| d.join(format!("{pid}.json")).is_file());
     roots
         .iter()
-        .filter_map(|&(id, pid)| {
+        .filter_map(|&(id, pid, has_state)| {
             let mut found = None;
             let bytes = tree_sum(&procs, pid, |p| {
                 if found.is_none() && is_claude(p) {
@@ -62,7 +72,7 @@ fn sample(roots: &[(u32, u32)]) -> Vec<(SessionMemory, bool, Option<session::Cla
                 }
                 query(p)
             })?;
-            let idle = found.zip(dir.as_ref()).and_then(|(p, d)| std::fs::read_to_string(d.join(format!("{p}.json"))).ok());
+            let idle = found.filter(|_| has_state).zip(dir.as_ref()).and_then(|(p, d)| std::fs::read_to_string(d.join(format!("{p}.json"))).ok());
             Some((SessionMemory { id, bytes }, found.is_some(), idle.as_deref().and_then(idle_status)))
         })
         .collect()
@@ -209,7 +219,7 @@ mod tests {
         assert!(bytes > 0);
         let (procs, _) = snapshot();
         assert!(procs.iter().any(|&(p, _)| p == pid));
-        let items = sample(&[(1, pid)]);
+        let items = sample(&[(1, pid, false)]);
         eprintln!("当前进程树内存：{items:?}");
         assert!(items[0].0.bytes > 0);
     }
@@ -225,6 +235,15 @@ mod tests {
         assert_eq!(idle_status(waiting), None);
         assert_eq!(idle_status(r#"{"pid":1,"sessionId":"x"}"#), None);
         assert_eq!(idle_status("not json"), None);
+    }
+
+    /// 没有 GUI 连接时仍要采样有 Claude 状态的会话（纠正 Esc 中断 / 异常退出）；无 Claude 状态的会话只为显示内存，无 GUI 时不采
+    #[test]
+    fn targets_without_gui() {
+        let all = vec![(1, 10, true), (2, 20, false)];
+        assert_eq!(targets(true, all.clone()), all);
+        assert_eq!(targets(false, all), [(1, 10, true)]);
+        assert!(targets(false, vec![(2, 20, false)]).is_empty());
     }
 
     #[test]
