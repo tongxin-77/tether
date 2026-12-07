@@ -1,4 +1,4 @@
-// 文件预览 / 编辑面板：覆盖在终端区域上方，关闭后回到原终端。Markdown 默认渲染预览、可切到源码编辑；
+// 文件预览 / 编辑面板：覆盖在终端区域上方，以标签页组织（终端标签不可关闭 + 每个打开的文档一个标签），关掉全部文档后回到原终端。Markdown 默认渲染预览、可切到源码编辑；
 // 其余文本类文件直接进编辑器（CodeMirror，首次编辑时才加载），过大或编码无法识别时只读预览
 // 大文件分段：每段一个 .pv-sec（content-visibility: auto），屏外段落跳过布局与绘制；DOM 仍完整，原生查找与复制不受影响
 import type { Editor } from "./editor";
@@ -7,11 +7,12 @@ import { chunkLines, type EditorLang } from "./preview-utils";
 import { t } from "./i18n";
 import { type Component, type Ctx, html } from "./ui/component";
 import { overlay } from "./ui/layout";
+import { icon } from "./icons";
 
 interface Deps {
   /** 用默认浏览器打开 http(s) 链接（走 daemon） */
   openUrl: (url: string) => void;
-  /** 预览关闭后（重新 fit 并聚焦当前终端） */
+  /** 回到终端（关闭面板或切到终端标签；重新 fit 并聚焦当前终端） */
   onClose: () => void;
   /** 确认框：确定返回 ""，取消返回 null */
   ask: (message: string, ok: string) => Promise<string | null>;
@@ -34,46 +35,60 @@ export interface OpenFile {
 }
 
 export interface Preview extends Component {
-  /** 打开文件：text 类默认直接编辑；当前有未保存的修改时先确认 */
+  /** 在新标签打开文件（已打开则切过去）；text 类默认直接编辑 */
   show(f: OpenFile, edit?: boolean): Promise<void>;
-  /** 有未保存的修改 */
+  /** 任一文档有未保存的修改 */
   dirty(): boolean;
-  /** 关闭面板（有未保存的修改时先确认）；返回是否已关闭 */
+  /** 关闭全部文档（有未保存的修改时先确认）；返回是否已关闭 */
   requestClose(): Promise<boolean>;
-  /** 直接关闭（丢弃未保存的修改，如会话已关闭） */
+  /** 直接关闭全部文档（丢弃未保存的修改，如会话已关闭） */
   close(): void;
 }
 
 let panel: HTMLElement;
-let nameEl: HTMLElement;
+let tabsEl: HTMLElement;
+let termTab: HTMLElement;
 let noteEl: HTMLElement;
 let editBtn: HTMLButtonElement;
 let saveBtn: HTMLButtonElement;
 let cancelBtn: HTMLButtonElement;
+let openBtn: HTMLButtonElement;
 let bodyEl: HTMLElement;
 let docEl: HTMLElement;
 let editorEl: HTMLElement;
 let conflictDlg: HTMLDialogElement;
-/** 打开期间登记 Esc 关闭 */
+/** 文档标签激活期间登记 Esc（关闭当前文档） */
 let esc: (open: boolean) => void;
 
 let deps: Deps;
-let file: OpenFile | undefined;
-let editor: Editor | undefined;
-let saving = false;
+
+/** 一个文档标签。省内存：只有当前标签的预览 DOM 在内存里，后台的预览标签只留原文与滚动位置，切回时重新渲染；
+ *  编辑中的标签保留 CodeMirror 实例（未保存的修改、撤销历史都在里面；其 DOM 只渲染可见行，开销小） */
+interface Tab {
+  file: OpenFile;
+  editor?: Editor;
+  /** 离开时的滚动位置（预览模式） */
+  scroll: number;
+  saving: boolean;
+  el: HTMLElement;
+  nameEl: HTMLElement;
+}
+let tabs: Tab[] = [];
+/** 当前标签；undefined 为终端标签 */
+let cur: Tab | undefined;
 
 export function createPreview(ctx: Ctx): Preview {
-  panel = html(`      <!-- Markdown 预览：覆盖在终端卡片上方（与 .term 同级，不影响 xterm 容器） -->
+  panel = html(`      <!-- 文件预览：有文档打开时覆盖在终端卡片上方，顶部为标签栏（终端 + 各文档）；终端标签激活时只留标签栏 -->
       <div id="preview" hidden>
         <div id="pv-head">
-          <svg class="i pv-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/></svg>
-          <span id="pv-name"></span>
+          <div id="pv-tabs">
+            <div class="pv-tab pv-tab-term">${icon("terminal")}<span class="pv-tab-name" data-i18n="preview.terminal"></span></div>
+          </div>
           <span id="pv-note" hidden></span>
           <button id="pv-edit" class="pv-btn" hidden data-i18n="common.edit"></button>
           <button id="pv-cancel" class="pv-btn" hidden data-i18n="common.cancel"></button>
           <button id="pv-save" class="pv-btn primary" data-i18n-title="preview.saveTitle" data-i18n="common.save" hidden></button>
           <button id="pv-open" class="pv-btn" data-i18n="files.openDefault"></button>
-          <button id="pv-close" class="fs-btn" data-i18n-title="common.closeEsc"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
         </div>
         <div id="pv-body" tabindex="-1"><article id="pv-doc"></article></div>
         <div id="pv-editor" hidden></div>
@@ -91,22 +106,24 @@ export function createPreview(ctx: Ctx): Preview {
       </form>
     </dialog>`);
   const $ = <T extends HTMLElement = HTMLElement>(id: string) => panel.querySelector<T>(`#${id}`)!;
-  nameEl = $("pv-name");
+  tabsEl = $("pv-tabs");
+  termTab = tabsEl.querySelector(".pv-tab-term")!;
   noteEl = $("pv-note");
   editBtn = $("pv-edit");
   saveBtn = $("pv-save");
   cancelBtn = $("pv-cancel");
+  openBtn = $("pv-open");
   bodyEl = $("pv-body");
   docEl = $("pv-doc");
   editorEl = $("pv-editor");
   deps = { openUrl: (url) => ctx.send({ type: "openUrl", url }), onClose: () => ctx.actions.focusTerminal(true), ask: ctx.actions.ask };
-  // 编辑器已处理的 Esc（关闭查找框、取消多选等）不再关闭面板（keymap 跳过 defaultPrevented）
-  esc = ctx.keymap.esc(() => void requestClosePreview());
-  $("pv-close").addEventListener("click", () => void requestClosePreview());
-  $("pv-open").addEventListener("click", () => file?.openDefault());
-  editBtn.addEventListener("click", () => void startEdit());
-  saveBtn.addEventListener("click", () => void save());
-  cancelBtn.addEventListener("click", () => void cancelEdit());
+  // 编辑器已处理的 Esc（关闭查找框、取消多选等）不再关闭文档（keymap 跳过 defaultPrevented）
+  esc = ctx.keymap.esc(() => cur && void closeTab(cur));
+  termTab.addEventListener("click", () => switchTo(undefined));
+  openBtn.addEventListener("click", () => cur?.file.openDefault());
+  editBtn.addEventListener("click", () => cur && void startEdit(cur));
+  saveBtn.addEventListener("click", () => cur && void save(cur));
+  cancelBtn.addEventListener("click", () => cur && void cancelEdit(cur));
   // 链接一律不在 webview 内导航：锚点在预览内滚动，http(s) 交给默认浏览器，其它（已被净化去掉 href）忽略
   docEl.addEventListener("click", (ev) => {
     const a = (ev.target as Element).closest("a");
@@ -132,56 +149,124 @@ export function createPreview(ctx: Ctx): Preview {
   };
 }
 
-/** 打开文件：text 类默认直接编辑；当前有未保存的修改时先确认 */
+/** 打开文件：已打开的同一文件切到其标签（无未保存修改时按新内容刷新）；text 类默认直接编辑 */
 async function showPreview(f: OpenFile, edit = f.kind === "text") {
-  if (!(await confirmDiscard())) return;
-  dropEditor();
-  docEl.replaceChildren();
-  file = f;
-  nameEl.title = f.path;
-  noteEl.hidden = !f.readonly;
-  noteEl.textContent = f.readonly ?? "";
+  let tab = tabs.find((x) => x.file.path === f.path);
+  if (tab?.editor?.dirty()) return switchTo(tab);
+  if (!tab) tab = addTab(f);
+  dropEditor(tab);
+  tab.file = f;
+  // 先切过去但不渲染旧内容，随后按新内容渲染或进编辑
+  switchTo(tab, false);
+  if (edit && !f.readonly) await startEdit(tab);
+  else renderView(tab);
+}
+
+function addTab(f: OpenFile): Tab {
+  const el = html(`<div class="pv-tab"><span class="pv-tab-name"></span><button class="pv-tab-x" data-i18n-title="common.close">${icon("x")}</button></div>`);
+  const tab: Tab = { file: f, scroll: 0, saving: false, el, nameEl: el.querySelector(".pv-tab-name")! };
+  el.title = f.path;
+  el.addEventListener("click", () => switchTo(tab));
+  // 中键关闭
+  el.addEventListener("auxclick", (ev) => ev.button === 1 && void closeTab(tab));
+  el.querySelector("button")!.addEventListener("click", (ev) => {
+    ev.stopPropagation();
+    void closeTab(tab);
+  });
+  tabs.push(tab);
+  tabsEl.append(el);
+  return tab;
+}
+
+/** 切换标签（undefined 为终端）：离开的文档只记滚动位置，预览 DOM 随即释放；render 为 false 时由调用方随后渲染 */
+function switchTo(tab: Tab | undefined, render = true) {
+  // 点已激活的文档标签：不重复渲染
+  if (tab && tab === cur && render) return;
+  if (cur && cur !== tab) cur.scroll = bodyEl.scrollTop;
+  cur = tab;
   panel.hidden = false;
-  esc(true);
-  setMode(false);
-  bodyEl.focus();
-  if (edit && !f.readonly) await startEdit();
-  else renderView();
+  panel.classList.toggle("on-term", !tab);
+  termTab.classList.toggle("active", !tab);
+  for (const x of tabs) x.el.classList.toggle("active", x === tab);
+  esc(!!tab);
+  if (!tab) {
+    docEl.replaceChildren();
+    editorEl.replaceChildren();
+    setMode(false);
+    deps.onClose();
+    return;
+  }
+  docEl.replaceChildren();
+  if (!tab.editor) {
+    editorEl.replaceChildren();
+    return render ? renderView(tab, tab.scroll) : setMode(false);
+  }
+  editorEl.replaceChildren(tab.editor.view.dom);
+  setMode(true);
+  tab.editor.view.requestMeasure();
+  tab.editor.view.focus();
 }
 
-/** 有未保存的修改 */
+/** 关闭一个文档标签（有未保存的修改时先确认）；关掉最后一个时收起面板 */
+async function closeTab(tab: Tab) {
+  if (!(await confirmDiscard(tab))) return false;
+  const i = tabs.indexOf(tab);
+  if (i < 0) return true;
+  tabs.splice(i, 1);
+  tab.el.remove();
+  tab.editor?.view.destroy();
+  if (!tabs.length) closePreview();
+  else if (cur === tab) {
+    cur = undefined;
+    switchTo(tabs[Math.min(i, tabs.length - 1)]);
+  }
+  return true;
+}
+
+/** 有未保存的修改（任一文档） */
 function previewDirty() {
-  return !panel.hidden && !!editor?.dirty();
+  return tabs.some((x) => x.editor?.dirty());
 }
 
-/** 关闭面板（有未保存的修改时先确认）；返回是否已关闭 */
+/** 关闭全部文档（各有未保存的修改时逐个确认）；返回是否已关闭 */
 async function requestClosePreview() {
-  if (!(await confirmDiscard())) return false;
+  for (const tab of [...tabs]) {
+    if (!tab.editor?.dirty()) continue;
+    switchTo(tab);
+    if (!(await confirmDiscard(tab))) return false;
+  }
   closePreview();
   return true;
 }
 
-/** 直接关闭（丢弃未保存的修改，如会话已关闭） */
+/** 直接关闭全部文档（丢弃未保存的修改，如会话已关闭） */
 function closePreview() {
   if (panel.hidden) return;
   panel.hidden = true;
   esc(false);
-  dropEditor();
+  for (const x of tabs) {
+    x.editor?.view.destroy();
+    x.el.remove();
+  }
+  tabs = [];
+  cur = undefined;
   docEl.replaceChildren();
-  file = undefined;
+  editorEl.replaceChildren();
   deps.onClose();
 }
 
-async function confirmDiscard() {
-  if (!previewDirty()) return true;
-  return (await deps.ask(t("preview.discardConfirm", { name: baseName(file!.path) }), t("preview.discard"))) !== null;
+async function confirmDiscard(tab: Tab) {
+  if (!tab.editor?.dirty()) return true;
+  return (await deps.ask(t("preview.discardConfirm", { name: baseName(tab.file.path) }), t("preview.discard"))) !== null;
 }
 
-/** 渲染预览（Markdown）或只读纯文本 */
-function renderView() {
-  const f = file!;
+/** 渲染预览（Markdown）或只读纯文本；仅当前标签渲染（后台标签切回时再渲染），scroll 为恢复的滚动位置 */
+function renderView(tab: Tab, scroll = 0) {
+  tab.scroll = scroll;
+  updateTitle(tab);
+  if (cur !== tab) return;
+  const f = tab.file;
   const markdown = f.kind === "md";
-  docEl.classList.toggle("plain", !markdown);
   // 段数可能上万，逐个 append 到 fragment（避免展开参数过多）
   const frag = document.createDocumentFragment();
   if (markdown) {
@@ -190,61 +275,67 @@ function renderView() {
     // 块末为空行时补一个换行，否则该空行在块边界处不占高度
     for (const c of chunkLines(f.text)) section(frag, c.lines).textContent = c.text.endsWith("\n") || !c.text ? c.text + "\n" : c.text;
   }
-  docEl.replaceChildren(frag);
   // 标题锚点（GitHub 风格 slug）记在 data 属性上，不写 id，避免 DOM clobbering
   const used = new Map<string, number>();
-  for (const h of docEl.querySelectorAll<HTMLElement>("h1, h2, h3, h4, h5, h6")) {
+  for (const h of frag.querySelectorAll<HTMLElement>("h1, h2, h3, h4, h5, h6")) {
     const base = slug(h.textContent ?? "");
     const n = used.get(base) ?? 0;
     used.set(base, n + 1);
     h.dataset.anchor = n ? `${base}-${n}` : base;
   }
+  docEl.classList.toggle("plain", !markdown);
+  editorEl.replaceChildren();
+  docEl.replaceChildren(frag);
   setMode(false);
-  bodyEl.scrollTop = 0;
+  bodyEl.scrollTop = scroll;
   // 焦点移出终端，避免按键继续输入到被遮住的终端
   bodyEl.focus();
 }
 
-/** 进入编辑（首次加载 CodeMirror 与语言包） */
-async function startEdit() {
-  const f = file!;
-  if (editor || f.readonly) return;
+/** 进入编辑（首次加载 CodeMirror 与语言包；先建在游离节点上，标签仍在当前时再挂进面板） */
+async function startEdit(tab: Tab) {
+  const f = tab.file;
+  if (tab.editor || f.readonly) return;
   const { createEditor } = await import("./editor");
-  const ed = await createEditor(editorEl, f.text, f.lang, { change: updateTitle, save: () => void save() });
-  // 加载期间已换了文件或重复点击：丢弃这个
-  if (file !== f || editor) return ed.view.destroy();
-  editor = ed;
+  const ed = await createEditor(document.createElement("div"), f.text, f.lang, { change: () => updateTitle(tab), save: () => void save(tab) });
+  // 加载期间已换了文件、关了标签或重复点击：丢弃这个
+  if (tab.file !== f || tab.editor || !tabs.includes(tab)) return ed.view.destroy();
+  tab.editor = ed;
+  updateTitle(tab);
+  if (cur !== tab) return;
   docEl.replaceChildren();
+  editorEl.replaceChildren(ed.view.dom);
   setMode(true);
-  editor.view.focus();
+  ed.view.requestMeasure();
+  ed.view.focus();
 }
 
 /** Markdown 编辑中“取消”：放弃修改回到预览 */
-async function cancelEdit() {
-  if (!(await confirmDiscard())) return;
-  dropEditor();
-  renderView();
+async function cancelEdit(tab: Tab) {
+  if (!(await confirmDiscard(tab))) return;
+  dropEditor(tab);
+  renderView(tab);
 }
 
-async function save(force = false) {
-  const f = file;
-  const ed = editor;
-  if (!f || !ed || saving) return;
+async function save(tab: Tab, force = false) {
+  const f = tab.file;
+  const ed = tab.editor;
+  if (!ed || tab.saving) return;
   if (!force) {
     const e = ed.yamlError();
     if (e && (await deps.ask(t("preview.yamlError", { line: e.line, message: e.message }), t("preview.saveAnyway"))) === null) return;
   }
   const doc = ed.view.state.doc;
   const text = doc.toString();
-  saving = true;
-  saveBtn.disabled = true;
-  const r = await f.save(text, force).finally(() => (saving = false));
-  if (file !== f || editor !== ed) return;
-  updateTitle();
+  tab.saving = true;
+  updateTitle(tab);
+  const r = await f.save(text, force).finally(() => (tab.saving = false));
+  if (tab.file !== f || tab.editor !== ed || !tabs.includes(tab)) return;
+  updateTitle(tab);
   if (r.error) return alert(t("preview.saveFailed", { error: r.error }));
   if (r.conflict) {
     const choice = await askConflict(baseName(f.path));
-    if (choice === "overwrite") return save(true);
+    if (choice === "overwrite") return save(tab, true);
     if (choice === "reload") {
       ed.setSaved(ed.view.state.doc);
       f.reload(true);
@@ -253,11 +344,11 @@ async function save(force = false) {
   }
   f.text = text;
   ed.setSaved(doc);
-  updateTitle();
+  updateTitle(tab);
   // Markdown 保存后回到预览（按新内容渲染）；保存期间又有输入则留在编辑
   if (f.kind === "md" && !ed.dirty()) {
-    dropEditor();
-    renderView();
+    dropEditor(tab);
+    renderView(tab);
   }
 }
 
@@ -271,26 +362,33 @@ function askConflict(name: string): Promise<"overwrite" | "reload" | ""> {
   );
 }
 
+/** 按当前标签设置头部按钮；终端标签时全部隐藏 */
 function setMode(editing: boolean) {
-  bodyEl.hidden = editing;
+  const f = cur?.file;
+  bodyEl.hidden = editing || !f;
   editorEl.hidden = !editing;
-  editBtn.hidden = editing || file?.kind !== "md" || !!file.readonly;
+  noteEl.hidden = !f?.readonly;
+  noteEl.textContent = f?.readonly ?? "";
+  editBtn.hidden = editing || f?.kind !== "md" || !!f.readonly;
   saveBtn.hidden = !editing;
-  cancelBtn.hidden = !editing || file?.kind !== "md";
-  updateTitle();
+  cancelBtn.hidden = !editing || f?.kind !== "md";
+  openBtn.hidden = !f;
+  if (cur) updateTitle(cur);
 }
 
-/** 标题：未保存时名字前加 •，保存按钮仅在有修改时可用 */
-function updateTitle() {
-  const dirty = !!editor?.dirty();
-  nameEl.textContent = (dirty ? "• " : "") + (file ? baseName(file.path) : "");
-  saveBtn.disabled = !dirty || saving;
+/** 标签名：未保存时名字前加 •；当前标签的保存按钮仅在有修改时可用 */
+function updateTitle(tab: Tab) {
+  const dirty = !!tab.editor?.dirty();
+  tab.nameEl.textContent = (dirty ? "• " : "") + baseName(tab.file.path);
+  tab.el.title = tab.file.path;
+  if (tab === cur) saveBtn.disabled = !dirty || tab.saving;
 }
 
-function dropEditor() {
-  editor?.view.destroy();
-  editor = undefined;
-  editorEl.replaceChildren();
+function dropEditor(tab: Tab) {
+  if (!tab.editor) return;
+  tab.editor.view.destroy();
+  tab.editor = undefined;
+  if (tab === cur) editorEl.replaceChildren();
 }
 
 function baseName(path: string) {

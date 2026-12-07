@@ -24,6 +24,7 @@ const ja: Record<string, string> = {
   "common.edit": "編集",
   "common.cancel": "キャンセル",
   "preview.saveTitle": "保存（Ctrl+S）",
+  "preview.terminal": "ターミナル",
   "common.save": "保存",
   "files.openDefault": "既定のアプリで開く",
   "common.closeEsc": "閉じる（Esc）",

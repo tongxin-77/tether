@@ -24,6 +24,7 @@ const en: Record<string, string> = {
   "common.edit": "Edit",
   "common.cancel": "Cancel",
   "preview.saveTitle": "Save (Ctrl+S)",
+  "preview.terminal": "Terminal",
   "common.save": "Save",
   "files.openDefault": "Open with default app",
   "common.closeEsc": "Close (Esc)",

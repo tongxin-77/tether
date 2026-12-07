@@ -24,6 +24,7 @@ const zhTW: Record<string, string> = {
   "common.edit": "編輯",
   "common.cancel": "取消",
   "preview.saveTitle": "儲存（Ctrl+S）",
+  "preview.terminal": "終端",
   "common.save": "儲存",
   "files.openDefault": "用預設程式開啟",
   "common.closeEsc": "關閉（Esc）",

@@ -25,6 +25,7 @@ const zhCN = {
   "common.edit": "编辑",
   "common.cancel": "取消",
   "preview.saveTitle": "保存（Ctrl+S）",
+  "preview.terminal": "终端",
   "common.save": "保存",
   "files.openDefault": "用默认程序打开",
   "common.closeEsc": "关闭（Esc）",

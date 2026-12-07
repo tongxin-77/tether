@@ -1141,10 +1141,22 @@ li:hover .close, li.active .close { visibility: visible; }
 /* ================= 文件预览（Markdown / 纯文本）：覆盖终端卡片（.term 样式不变） ================= */
 /* 打开时隐藏下方终端，半透明下也不透出终端文字 */
 #preview { position: absolute; inset: var(--top) 0 var(--bottom) 0; z-index: 5; display: flex; flex-direction: column; overflow: hidden; background: var(--popover); border-radius: var(--r-xl); box-shadow: var(--shadow-modal); }
-#terminals:has(> #preview:not([hidden])) .term { visibility: hidden; }
-#pv-head { display: flex; align-items: center; gap: 10px; flex-shrink: 0; padding: 14px 14px 14px 18px; border-bottom: 1px solid var(--border); }
-.pv-ico { color: var(--accent); }
-#pv-name { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-family: var(--f-mono); font-size: calc(14px + var(--font-adj)); font-weight: 700; }
+/* 终端标签激活：面板只剩标签栏，终端卡片下移到标签栏下方 */
+#preview.on-term { bottom: auto; box-shadow: var(--shadow-soft); }
+#preview.on-term #pv-head { border-bottom: none; }
+#terminals:has(> #preview:not([hidden]):not(.on-term)) .term { visibility: hidden; }
+#terminals:has(> #preview.on-term:not([hidden])) .term { top: calc(var(--top) + 56px + var(--gap)); }
+#pv-head { display: flex; align-items: center; gap: 10px; flex-shrink: 0; height: 56px; padding: 0 14px 0 10px; border-bottom: 1px solid var(--border); }
+#pv-tabs { flex: 1; min-width: 0; display: flex; align-items: center; gap: 4px; overflow-x: auto; scrollbar-width: none; }
+.pv-tab { flex-shrink: 0; max-width: 220px; height: 34px; display: flex; align-items: center; gap: 6px; padding: 0 6px 0 12px; font-family: var(--f-mono); font-size: calc(13px + var(--font-adj)); font-weight: 700; color: var(--text-2); border-radius: 99px; cursor: pointer; user-select: none; }
+.pv-tab-term { padding-right: 12px; }
+.pv-tab:hover { color: var(--text); background: var(--surface-hover); }
+.pv-tab.active { color: var(--text); background: var(--surface); }
+.pv-tab-term.active { color: var(--accent-strong); }
+.pv-tab-name { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.pv-tab-x { flex-shrink: 0; width: 22px; height: 22px; display: grid; place-items: center; padding: 0; color: var(--text-3); background: none; border: none; border-radius: 99px; cursor: pointer; }
+.pv-tab-x:hover { color: var(--text); background: var(--raised); }
+.pv-tab-x svg.i { width: 13px; height: 13px; }
 .pv-btn { flex-shrink: 0; height: 32px; padding: 0 16px; font-weight: 800; color: var(--text); background: var(--surface); border: none; border-radius: 99px; cursor: pointer; }
 .pv-btn:hover { background: var(--surface-hover); }
 .pv-btn.primary { color: var(--on-accent); background: var(--accent); }
