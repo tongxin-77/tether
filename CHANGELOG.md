@@ -4,6 +4,16 @@
 
 ## [未发布]
 
+## [0.7.3] - 2026-12-07
+
+### 🔧 变更
+
+- **文件预览改为标签页，可同时打开多个文档**
+  - 打开文档后顶部出现标签栏：第一个是「终端」标签（不可关闭），每个文档一个标签
+  - 文档标签可点 `×`、中键或按 `Esc` 关闭；关掉最后一个文档后回到终端
+  - 各文档的未保存修改、撤销历史与滚动位置在切换标签时保留；未保存的标签名前显示 `•`
+  - 后台的预览标签不保留渲染内容，切回时重新渲染，多开大文件时更省内存
+
 ## [0.7.2] - 2026-12-04
 
 ### ✨ 新增
@@ -362,7 +372,8 @@
 - 拖动侧栏会话到主窗口外，成为只含该会话的独立窗口；关闭后回到主窗口。
 - 应用图标。
 
-[未发布]: https://github.com/tongxin-77/tether/compare/v0.7.2...HEAD
+[未发布]: https://github.com/tongxin-77/tether/compare/v0.7.3...HEAD
+[0.7.3]: https://github.com/tongxin-77/tether/releases/tag/v0.7.3
 [0.7.2]: https://github.com/tongxin-77/tether/releases/tag/v0.7.2
 [0.7.1]: https://github.com/tongxin-77/tether/releases/tag/v0.7.1
 [0.7.0]: https://github.com/tongxin-77/tether/releases/tag/v0.7.0

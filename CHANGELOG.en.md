@@ -4,6 +4,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.7.3] - 2026-12-07
+
+### 🔧 Changed
+
+- **File preview now uses tabs, so several documents can be open at once**
+  - Opening a document shows a tab bar: the first tab is "Terminal" (cannot be closed), followed by one tab per document
+  - Close a document tab with `×`, middle-click or `Esc`; closing the last one returns to the terminal
+  - Unsaved edits, undo history and scroll position are kept per document when switching tabs; unsaved tabs show `•` before the name
+  - Background preview tabs release their rendered content and re-render when shown again, using less memory with many large files open
+
 ## [0.7.2] - 2026-12-04
 
 ### ✨ Added
@@ -330,7 +340,8 @@ First release.
 
 - Multi-session terminal whose sessions are held by the background service `tetherd`, with notifications, Claude Code integration, SSH remote sessions, a file tree with transfers and Markdown preview, and detachable session windows.
 
-[Unreleased]: https://github.com/tongxin-77/tether/compare/v0.7.2...HEAD
+[Unreleased]: https://github.com/tongxin-77/tether/compare/v0.7.3...HEAD
+[0.7.3]: https://github.com/tongxin-77/tether/releases/tag/v0.7.3
 [0.7.2]: https://github.com/tongxin-77/tether/releases/tag/v0.7.2
 [0.7.1]: https://github.com/tongxin-77/tether/releases/tag/v0.7.1
 [0.7.0]: https://github.com/tongxin-77/tether/releases/tag/v0.7.0
