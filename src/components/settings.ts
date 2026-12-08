@@ -1,13 +1,16 @@
-// 设置对话框（含主机编辑对话框）：shell、外观（语言 / 主题 / 字号 / GPU / 透明度）、提示音、Claude Code 集成、hub、关于与更新、主机、联想命令。
+// 设置对话框（含主机编辑对话框）：shell、外观（语言 / 主题 / 字号 / GPU / 透明度）、提示音、Claude Code 集成（hooks、MCP）、hub、关于与更新、主机、联想命令。
 // 语言、主题、字号、GPU 立即生效并记在本机（不随“取消”回退）；其余改动点“保存”才提交给 daemon
 import { closeHub, draftHub, fillHub, initHub } from "../hub";
 import { type LocalePref, LOCALES, LOCALE_NAMES, type MessageKey, localePref, onLocaleChange, setLocalePref, t } from "../i18n";
 import { promptBusy } from "../prompt";
-import type { Appearance, CompletionItem, Config, Host, ShellOption } from "../protocol";
+import type { Appearance, CompletionItem, Config, Host, ServerMsg, ShellOption } from "../protocol";
 import { terminalFontSize, parseFontAdj, fontAdjLabel, FONT_ADJ_OPTIONS, TERM_FONT_MIN, TERM_FONT_MAX } from "../term-utils";
 import { currentTheme, getStyles, setStyle, setTransparent } from "../themes";
 import { type Component, type Ctx, html } from "../ui/component";
 import { overlay } from "../ui/layout";
+import { daemonProto, onDaemonHello } from "../updater";
+
+type McpStatus = Extract<ServerMsg, { type: "mcpStatus" }>;
 
 export interface SettingsDialog extends Component {
   open(): void;
@@ -16,6 +19,8 @@ export interface SettingsDialog extends Component {
   onConfig(m: { config: Config; shells: ShellOption[]; sshHosts: Host[]; passwordSaved: string[]; hubTokenSaved?: boolean }): void;
   onClaudeHooks(m: { path: string; enabled: boolean; outdated: boolean; error: string | null }): void;
   onTestHost(reqId: number, elapsedMs: number | null, error: string | null): void;
+  /** MCP 注册状态（getMcp / setMcp 的回复） */
+  onMcpStatus(m: McpStatus): void;
   /** 独立窗口：只应用已保存的外观 */
   applySaved(a: Appearance): void;
 }
@@ -78,6 +83,11 @@ export function createSettings(ctx: Ctx): SettingsDialog {
             <span class="rt"><b><span data-i18n="settings.cc.title"></span> · <span id="cc-status"></span></b><small data-i18n="settings.cc.sub"></small><small class="hint" id="cc-path"></small></span>
             <button type="button" id="cc-enable"></button>
             <button type="button" id="cc-remove" data-i18n="settings.cc.remove"></button>
+          </div>
+          <!-- 在 Claude Code 的用户级配置（.claude.json）中注册 tether MCP server（tetherd.exe mcp），立即生效 -->
+          <div class="row" id="mcp-row">
+            <span class="rt"><b><span data-i18n="settings.mcp.title"></span> · <span id="mcp-status"></span></b><small data-i18n="settings.mcp.sub"></small><small class="hint" id="mcp-path"></small></span>
+            <input type="checkbox" class="switch" id="mcp-check" data-i18n-aria-label="settings.mcp.title" />
           </div>
         </div>
         <div class="section-head" data-i18n="settings.hub.section"></div>
@@ -193,6 +203,11 @@ export function createSettings(ctx: Ctx): SettingsDialog {
   let claudeSettingsPath = "";
   /** 最近一次收到的 Claude Code 集成状态，切换语言时据此重绘 */
   let claudeHooks: { enabled: boolean; outdated: boolean } | undefined;
+  /** 最近一次收到的 MCP 注册状态；mcpPending 为开关已切换、等待 daemon 回复 */
+  let mcp: McpStatus | undefined;
+  let mcpPending = false;
+  /** 等待回复期间开关保持用户选择的状态 */
+  let mcpWant = false;
 
   // 主题：设置面板选“风格”，侧栏按钮在同一风格内切换亮色 / 暗色；切换立即生效并记在本机（不随设置“取消”回退）
   const themeSelect = $<HTMLSelectElement>("theme-select");
@@ -223,6 +238,31 @@ export function createSettings(ctx: Ctx): SettingsDialog {
     status.classList.toggle("on", !!m && m.enabled && !m.outdated);
     status.classList.toggle("outdated", !!m?.outdated);
     $("cc-enable").textContent = m?.outdated ? t("settings.cc.update") : t("settings.cc.enable");
+  }
+
+  /** MCP 注册行：状态文字与开关；旧 daemon 不支持时禁用并提示重启后台 */
+  function renderMcp() {
+    const old = (daemonProto() ?? 0) < 2;
+    const check = $<HTMLInputElement>("mcp-check");
+    const status = $("mcp-status");
+    check.disabled = old || mcpPending;
+    check.checked = !old && (mcpPending ? mcpWant : !!mcp?.enabled);
+    status.textContent = old
+      ? t("settings.mcp.oldDaemon")
+      : mcpPending
+        ? t("settings.mcp.pending")
+        : !mcp
+        ? ""
+        : mcp.error
+          ? mcp.error
+          : mcp.outdated
+            ? t("settings.mcp.outdated")
+            : mcp.registered
+              ? t("settings.mcp.registered")
+              : t("settings.mcp.unregistered");
+    status.classList.toggle("on", !old && !mcpPending && !!mcp?.registered && !mcp.outdated && !mcp.error);
+    status.classList.toggle("outdated", !old && !mcpPending && (!!mcp?.outdated || !!mcp?.error));
+    $("mcp-path").textContent = old ? "" : (mcp?.path ?? "");
   }
 
   // 字号：界面整体偏移（styles.css 的 --font-adj）与终端字号（固定值，或无存储值时按分辨率“自动”），立即生效并记在本机；
@@ -283,6 +323,8 @@ export function createSettings(ctx: Ctx): SettingsDialog {
   function openSettings() {
     send({ type: "getConfig" });
     send({ type: "getClaudeHooks" });
+    if ((daemonProto() ?? 0) >= 2) send({ type: "getMcp" });
+    renderMcp();
     // Esc 关闭不会改 returnValue，清掉上次的值以免误保存
     settings.returnValue = "";
     settings.showModal();
@@ -318,6 +360,20 @@ export function createSettings(ctx: Ctx): SettingsDialog {
       send({ type: "setClaudeHooks", enabled });
     });
   }
+
+  // MCP 注册：开关立即生效（不随“保存”）；关闭前确认
+  const mcpCheck = $<HTMLInputElement>("mcp-check");
+  mcpCheck.addEventListener("change", async () => {
+    const enabled = mcpCheck.checked;
+    if (!enabled && (await actions.ask(t("settings.mcp.confirmDisable", { path: mcp?.path ?? ".claude.json" }), t("settings.cc.remove"))) === null) {
+      mcpCheck.checked = true;
+      return;
+    }
+    mcpPending = true;
+    mcpWant = enabled;
+    renderMcp();
+    send({ type: "setMcp", enabled });
+  });
 
   $("host-add").addEventListener("click", () => editHost(undefined));
   $("completion-add").addEventListener("click", () => {
@@ -539,6 +595,12 @@ export function createSettings(ctx: Ctx): SettingsDialog {
 
   renderClaudeHooks();
   renderHostTestBtn();
+  // 重启后台等重新连上 daemon：按新协议版本启用 MCP 行，设置面板开着时重新取状态
+  onDaemonHello(() => {
+    mcpPending = false;
+    if (settings.open && (daemonProto() ?? 0) >= 2) send({ type: "getMcp" });
+    renderMcp();
+  });
   // 动态生成的文字随语言重新渲染
   onLocaleChange(() => {
     fillLocales();
@@ -546,6 +608,7 @@ export function createSettings(ctx: Ctx): SettingsDialog {
     syncThemeUi();
     fillFontOptions();
     renderClaudeHooks();
+    renderMcp();
     renderHostTestBtn();
     renderHosts();
     renderCompletions();
@@ -586,6 +649,11 @@ export function createSettings(ctx: Ctx): SettingsDialog {
       if (m.error) alert(m.error);
     },
     onTestHost,
+    onMcpStatus(m) {
+      mcp = m;
+      mcpPending = false;
+      renderMcp();
+    },
     applySaved(a) {
       savedAppearance = a;
       applyAppearance(a);

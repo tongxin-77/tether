@@ -13,6 +13,13 @@ const OTHERS_POLL = 30_000;
 const PANEL_REMOTE_POLL = 15_000;
 const TURN_END = new Set(["done", "background", "waiting"]);
 
+/** 每次查完一个工作区（不论结果是否变化）后通知：未提交 diff 标签据此重新读取（未跟踪文件、行数不变的改动在 store 里看不出变化） */
+const polled = new Set<(key: string) => void>();
+export function onChangesPolled(fn: (key: string) => void): () => void {
+  polled.add(fn);
+  return () => polled.delete(fn);
+}
+
 export function createChangesRefresher(store: Store<AppState>, source: GitSource) {
   /** 正在查询的工作区，与查询期间又被要求刷新的 */
   const running = new Set<string>();
@@ -79,6 +86,7 @@ export function createChangesRefresher(store: Store<AppState>, source: GitSource
     else changes.delete(key);
     const same = roots === st.roots && key === w.key && JSON.stringify(st.changes.get(key)) === JSON.stringify(cs);
     if (!same) store.set({ roots, changes });
+    if (cs) for (const fn of polled) fn(key);
   }
 
   const refreshActive = (localOnly = false) => {

@@ -27,15 +27,50 @@ export function previewKind(path: string): "md" | "text" | null {
   const { name, template } = realName(path);
   if (/\.(md|markdown)$/.test(name)) return "md";
   if (template || TEXT_NAMES.has(name) || name.startsWith(".env.") || TEXT_EXT.test(name)) return "text";
+  // 源码也在应用内打开（SVG 是图片，仍交给默认程序；需要时可右键按文本打开）
+  if (codeLang(name) && !name.endsWith(".svg")) return "text";
   return null;
 }
 
-export type EditorLang = "markdown" | "yaml" | "json" | "properties" | "toml" | "shell" | "plain";
+/** 有 Lezer / legacy 语言包的源码语言：编辑器、只读预览与 diff 共用（加载见 syntax.ts 的 loadLanguage） */
+export type CodeLang =
+  | "javascript" | "jsx" | "typescript" | "tsx" | "rust" | "go" | "python" | "java" | "cpp" | "csharp"
+  | "html" | "css" | "scss" | "sass" | "sql" | "xml";
+export type EditorLang = "markdown" | "yaml" | "json" | "properties" | "toml" | "shell" | "plain" | CodeLang;
+
+/** 扩展名 → 源码语言（小写文件名；按顺序取第一个） */
+const CODE_EXT: [RegExp, CodeLang][] = [
+  [/\.(ts|mts|cts)$/, "typescript"],
+  [/\.tsx$/, "tsx"],
+  [/\.(js|mjs|cjs)$/, "javascript"],
+  [/\.jsx$/, "jsx"],
+  [/\.rs$/, "rust"],
+  [/\.go$/, "go"],
+  [/\.(py|pyw|pyi)$/, "python"],
+  [/\.java$/, "java"],
+  [/\.(c|h|cpp|cc|cxx|c\+\+|hpp|hh|hxx|inl)$/, "cpp"],
+  [/\.cs$/, "csharp"],
+  [/\.html?$/, "html"],
+  [/\.(css|less)$/, "css"],
+  [/\.scss$/, "scss"],
+  [/\.sass$/, "sass"],
+  [/\.sql$/, "sql"],
+  [/\.(xml|svg|xaml|csproj|vbproj|fsproj|vcxproj|props|targets|resx|xsd|xsl|xslt|plist|manifest)$/, "xml"],
+];
+
+function codeLang(name: string): CodeLang | undefined {
+  return CODE_EXT.find(([re]) => re.test(name))?.[1];
+}
+
+const CODE_LANGS = new Set<EditorLang>(CODE_EXT.map(([, l]) => l));
+export const isCodeLang = (lang: EditorLang): lang is CodeLang => CODE_LANGS.has(lang);
 
 /** 编辑器的语法高亮语言（模板副本按去掉后缀后的类型） */
 export function editorLang(path: string): EditorLang {
   const { name } = realName(path);
   if (/\.(md|markdown)$/.test(name)) return "markdown";
+  const code = codeLang(name);
+  if (code) return code;
   if (/\.ya?ml$/.test(name)) return "yaml";
   if (/\.jsonc?$/.test(name)) return "json";
   if (/\.toml$/.test(name)) return "toml";
@@ -124,4 +159,16 @@ export function groupBlocks<T extends { type: string; raw: string }>(tokens: T[]
   }
   if (cur.length) out.push(cur);
   return out;
+}
+
+/** 只读分段预览中第 line 行（1 起）所在的段：index 为段下标，within 为段内的行偏移（0 起）；超出时落在最后一段末尾。
+ *  超长单行被切成的多块各按 1 行计，定位只是近似 */
+export function sectionForLine(chunks: readonly { lines: number }[], line: number): { index: number; within: number } {
+  let rest = Math.max(1, line) - 1;
+  for (let i = 0; i < chunks.length; i++) {
+    if (rest < chunks[i].lines) return { index: i, within: rest };
+    rest -= chunks[i].lines;
+  }
+  const last = Math.max(0, chunks.length - 1);
+  return { index: last, within: Math.max(0, (chunks[last]?.lines ?? 1) - 1) };
 }

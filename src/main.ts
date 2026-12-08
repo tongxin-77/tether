@@ -24,11 +24,14 @@ import { onHubMessage } from "./hub";
 import { applyDom, locale, onLocaleChange, t } from "./i18n";
 import { createPreview } from "./preview";
 import { initPrompt, pushPrompt, resetPrompts } from "./prompt";
+import { createSearchClient } from "./search-client";
 import type { ClientMsg, ServerMsg } from "./protocol";
 import { displayName, relativeTime } from "./session-utils";
 import { afterConnect, beforeConnect, initUpdater, onHello } from "./updater";
 import { createBrand } from "./components/brand";
 import { createChangesPanel } from "./components/changes";
+import { createFindInFiles } from "./components/find-in-files";
+import { createGotoFile } from "./components/goto-file";
 import { createCardHead } from "./components/card-head";
 import { createSessionList } from "./components/sessions";
 import { createSettings } from "./components/settings";
@@ -88,12 +91,30 @@ const hostInfo = createHostInfo(ctx);
 const files = createFiles(ctx);
 const settings = createSettings(ctx);
 const changes = createChangesPanel(ctx, gitSource);
-Object.assign(app.parts, { terminal, cardHead, preview, history, hostInfo, files, settings });
+const searchClient = createSearchClient(send);
+const gotoFile = createGotoFile(ctx, searchClient);
+const findInFiles = createFindInFiles(ctx, searchClient);
+Object.assign(app.parts, { terminal, cardHead, preview, history, hostInfo, files, settings, search: findInFiles });
 const layout: LayoutName = detachedId === undefined ? "main" : "detached";
 document.body.dataset.layout = layout;
 applyLayout(
   PRESETS[layout],
-  { titleBar: createTitleBar(), brand: createBrand(ctx), sessions: createSessionList(ctx), sidebarFoot: createSidebarFoot(ctx), cardHead, terminal, preview, history, hostInfo, files, settings, changes },
+  {
+    titleBar: createTitleBar(),
+    brand: createBrand(ctx),
+    sessions: createSessionList(ctx),
+    sidebarFoot: createSidebarFoot(ctx),
+    cardHead,
+    terminal,
+    preview,
+    history,
+    hostInfo,
+    files,
+    settings,
+    changes,
+    gotoFile,
+    findInFiles,
+  },
   pageSlots(),
 );
 // overlay 中的静态对话框（恢复 Claude 对话、更新、交互提示）
@@ -165,6 +186,14 @@ async function init() {
         return store.set({ memory: new Map(m.items.map((i) => [i.id, i.bytes])) });
       case "resetModes":
         return terminal.resetModes(m.id);
+      case "searchHits":
+      case "searchDone":
+      case "fileHits":
+        return searchClient.onMessage(m);
+      case "openInEditor":
+        return app.openInEditor(m);
+      case "mcpStatus":
+        return settings.onMcpStatus(m);
     }
   });
   // 独立窗口：daemon 断开后会话已不存在，直接关闭；连接由主窗口建立，这里只取状态
@@ -185,6 +214,9 @@ async function init() {
   initUpdater(app.sessionCount, terminal.syncBannerSpace);
 }
 
+/** 独立窗口已上报过编辑器上下文 */
+let detachedReported = false;
+
 /** 独立窗口只处理自己会话的消息；交互提示、错误提示、设置面板等由主窗口处理 */
 function onDetachedMsg(m: ServerMsg) {
   switch (m.type) {
@@ -196,7 +228,13 @@ function onDetachedMsg(m: ServerMsg) {
         return;
       }
       if (displayName(s) !== shownTitle) getCurrentWindow().setTitle((shownTitle = displayName(s)));
-      return app.syncSessions([s]);
+      app.syncSessions([s]);
+      // 独立窗口启动后主动上报一次编辑器上下文（此时没有打开的文档），覆盖主窗口留下的旧选区
+      if (!detachedReported) {
+        detachedReported = true;
+        app.actions.editorChanged();
+      }
+      return;
     }
     case "snapshot":
     case "output":
@@ -218,6 +256,13 @@ function onDetachedMsg(m: ServerMsg) {
       return files.onMessage(m);
     case "git":
       return gitSource.onMessage(m);
+    case "searchHits":
+    case "searchDone":
+    case "fileHits":
+      return searchClient.onMessage(m);
+    case "openInEditor":
+      if (m.sessionId === detachedId) app.openInEditor(m);
+      return;
   }
 }
 

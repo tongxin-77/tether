@@ -4,6 +4,7 @@ import type { FsClientMsg, FsServerMsg } from "./files";
 import type { GitChanges } from "./git-utils";
 import type { HostStatsClientMsg, HostStatsServerMsg } from "./host-info";
 import type { HubClientMsg, HubConfig, HubServerMsg } from "./hub";
+import type { FileHit, FileMatches, SearchQuery } from "./search-utils";
 
 export type Status = "running" | "waiting" | "exited";
 
@@ -92,7 +93,17 @@ export type ServerMsg =
   | { type: "memory"; items: { id: number; bytes: number }[] }
   | { type: "resetModes"; id: number }
   /** Git 的结果（旧 daemon 不回复） */
-  | { type: "git"; reqId: number; out: GitOut | null; error: string | null };
+  | { type: "git"; reqId: number; out: GitOut | null; error: string | null }
+  /** 工作区内容搜索的一批结果（按文件分组，同一文件不跨批） */
+  | { type: "searchHits"; reqId: number; files: FileMatches[] }
+  /** 内容搜索结束：truncated 达到上限；cancelled 被取消 / 被新请求覆盖；error 如非法正则、远程会话 */
+  | { type: "searchDone"; reqId: number; files: number; matches: number; truncated: boolean; cancelled: boolean; error: string | null; elapsedMs: number }
+  /** 按文件名查找的结果（已按分数排序） */
+  | { type: "fileHits"; reqId: number; files: FileHit[]; total: number; truncated: boolean; error: string | null }
+  /** MCP open_in_editor：在该会话的预览中打开文件并定位（旧 daemon 不发） */
+  | { type: "openInEditor"; sessionId: number; path: string; line?: number | null; col?: number | null; focus?: boolean }
+  /** MCP 注册状态：enabled 配置开关；registered 已写入；outdated 条目指向的程序不是当前程序 */
+  | { type: "mcpStatus"; enabled: boolean; registered: boolean; outdated: boolean; path: string; error: string | null };
 
 /** 远程会话的 git 查询（本地由 Tauri 直接运行 git） */
 export type GitOp = { kind: "changes"; dir: string; logN?: number } | { kind: "diff"; dir: string; path: string; untracked: boolean };
@@ -114,6 +125,8 @@ export interface Config {
   completions: CompletionItem[];
   /** 管理服务器设置（旧 daemon 无此字段） */
   hub?: HubConfig;
+  /** 自动把 tether 注册为 Claude Code 的 MCP server（只由 setMcp 修改；旧 daemon 无此字段） */
+  mcp?: boolean;
 }
 
 export interface CompletionItem {
@@ -151,4 +164,13 @@ export type ClientMsg =
   | HostStatsClientMsg
   | HubClientMsg
   | { type: "testHost"; reqId: number; host: Host; password: string | null; useSaved: boolean }
-  | { type: "git"; reqId: number; sessionId: number; op: GitOp };
+  | { type: "git"; reqId: number; sessionId: number; op: GitOp }
+  /** 工作区内容搜索（仅本地会话）：root 为结果相对路径的基准，scope 为限定的目录 / 文件（须在 root 内），null 为整个 root */
+  | { type: "searchText"; reqId: number; sessionId: number; root: string; scope: string | null; query: SearchQuery }
+  | { type: "searchCancel"; reqId: number }
+  /** 按文件名模糊查找（Go to File） */
+  | { type: "findFiles"; reqId: number; sessionId: number; root: string; query: string; max: number }
+  /** 编辑器上下文上报（MCP get_editor_context 用）：path 为 null 表示没有打开文档 */
+  | { type: "editorContext"; sessionId: number; path: string | null; line: number; col: number; selection: string | null; openFiles: string[] }
+  | { type: "getMcp" }
+  | { type: "setMcp"; enabled: boolean };

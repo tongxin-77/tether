@@ -8,10 +8,12 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { openClaudeHistory } from "./claude-history";
 import { t } from "./i18n";
-import type { OpenFile } from "./preview";
-import type { ClientMsg, SessionInfo } from "./protocol";
+import type { DiffDoc, OpenFile } from "./preview";
+import type { ClientMsg, ServerMsg, SessionInfo } from "./protocol";
+import type { Reveal } from "./search-utils";
 import { PWSH_INSTALL_CMD, displayName } from "./session-utils";
 import { parseGpu, parseTermFont } from "./term-utils";
+import { daemonProto } from "./updater";
 import type { TerminalArea } from "./components/terminal";
 import type { Actions } from "./ui/component";
 import { ask, showMenu } from "./ui/dialogs";
@@ -21,13 +23,34 @@ import type { GitHead } from "./workspace";
 /** app 需要调用的各组件接口（装配时填入） */
 export interface Parts {
   terminal: TerminalArea;
-  preview: { dirty(): boolean; close(): void; requestClose(): Promise<boolean>; show(f: OpenFile, edit?: boolean): Promise<void> };
+  preview: {
+    dirty(): boolean;
+    close(): void;
+    requestClose(): Promise<boolean>;
+    show(f: OpenFile, edit?: boolean): Promise<void>;
+    showDiff(d: DiffDoc): void;
+    focusDoc(): boolean;
+    selection(): { path: string; line: number; col: number; text: string } | undefined;
+    openFiles(): string[];
+  };
   history: { open(dir: string): void; close(): void; reload(dir: string): void };
-  files: { show(): void; forget(id: number): void; suggestRoot(id: number): void; openPath(s: SessionInfo, path: string): void; preview(s: SessionInfo, path: string): void };
+  files: {
+    show(): void;
+    forget(id: number): void;
+    suggestRoot(id: number): void;
+    openPath(s: SessionInfo, path: string): void;
+    preview(s: SessionInfo, path: string, reveal?: Reveal): void;
+    searchTarget(): { path: string; isDir: boolean } | undefined;
+  };
   hostInfo: { show(): void };
   cardHead: { refreshBranch(): void };
   settings: { open(): void; isOpen(): boolean };
+  search: { openFind(scope?: { path: string; isDir: boolean }): void };
 }
+
+type OpenInEditor = Extract<ServerMsg, { type: "openInEditor" }>;
+/** 编辑器上下文上报的防抖（毫秒） */
+const EDITOR_REPORT_DELAY = 300;
 
 // 终端字号与 GPU 开关：立即生效并记在本机，其它窗口（拖出的独立窗口）修改时经 storage 事件同步
 const TERM_FONT_KEY = "tether.term.fontSize";
@@ -57,6 +80,30 @@ export function createApp(store: Store<AppState>, send: (msg: ClientMsg) => void
   const detached = new Set<number>();
   /** 收到 activate / --session 时会话可能还未出现在列表中，先记下 */
   let pendingActivate: number | undefined;
+  /** MCP open_in_editor 指向非当前会话：不打断用户，切到该会话时再打开 */
+  const pendingOpen = new Map<number, { path: string; reveal?: Reveal }>();
+  let editorTimer: ReturnType<typeof setTimeout> | undefined;
+  /** 上次上报了打开文档的会话：切走后为它补报“没有打开的文档” */
+  let reportedOpen: number | undefined;
+
+  /** 防抖上报当前会话的编辑器上下文（MCP get_editor_context 用）；旧 daemon 不认识该消息，不发 */
+  function reportEditor() {
+    clearTimeout(editorTimer);
+    editorTimer = setTimeout(() => {
+      const p = daemonProto();
+      if (p !== undefined && p < 2) return;
+      const id = store.get().activeId;
+      // 切走、关闭或拖成独立窗口的会话：无条件补报（会话已移出本窗口列表时也要报，否则 daemon 留着过期的选区）
+      if (reportedOpen !== undefined && reportedOpen !== id) {
+        send({ type: "editorContext", sessionId: reportedOpen, path: null, line: 0, col: 0, selection: null, openFiles: [] });
+      }
+      reportedOpen = undefined;
+      if (id === undefined) return;
+      const sel = parts.preview.selection();
+      send({ type: "editorContext", sessionId: id, path: sel?.path ?? null, line: sel?.line ?? 0, col: sel?.col ?? 0, selection: sel?.text || null, openFiles: parts.preview.openFiles() });
+      if (sel) reportedOpen = id;
+    }, EDITOR_REPORT_DELAY);
+  }
 
   /** 只由有焦点的窗口上报（见 focus / blur 监听）；force 时无论是否有焦点都按本窗口状态上报 */
   function reportFocus(force = false) {
@@ -81,13 +128,22 @@ export function createApp(store: Store<AppState>, send: (msg: ClientMsg) => void
     reportFocus();
     parts.files.show();
     parts.hostInfo.show();
+    const queued = pendingOpen.get(id);
+    const s = store.get().sessions.find((x) => x.id === id);
+    if (queued && s) {
+      pendingOpen.delete(id);
+      parts.files.preview(s, queued.path, queued.reveal);
+    }
   }
 
   /** 移除会话（关闭 / 拖出 / daemon 断开）：丢弃文件树状态；移除的是当前会话时关闭预览 */
   function drop(ids: number[]) {
     if (!ids.length) return;
     const prev = store.get();
-    for (const id of ids) parts.files.forget(id);
+    for (const id of ids) {
+      parts.files.forget(id);
+      pendingOpen.delete(id);
+    }
     const lostActive = prev.activeId !== undefined && ids.includes(prev.activeId);
     store.set({ sessions: prev.sessions.filter((s) => !ids.includes(s.id)), unread: without(prev.unread, ids), ...(lostActive && { activeId: undefined }) });
     if (!lostActive) return;
@@ -176,6 +232,9 @@ export function createApp(store: Store<AppState>, send: (msg: ClientMsg) => void
   const actions: Actions = {
     activate,
     focusTerminal: (fit) => parts.terminal.focus(fit),
+    focusMain: () => {
+      if (!parts.preview.focusDoc()) parts.terminal.focus();
+    },
     createAt(target, command, resume) {
       // 初始尺寸取当前终端，attach 时会按实际 fit 结果再 resize
       const size = parts.terminal.termSize();
@@ -191,16 +250,24 @@ export function createApp(store: Store<AppState>, send: (msg: ClientMsg) => void
     openHistory: (dir) => parts.history.open(dir),
     reloadHistory: (dir) => parts.history.reload(dir),
     openPreview: (f, edit) => parts.preview.show(f, edit),
+    openDiff: (d) => parts.preview.showDiff(d),
     requestClosePreview: () => parts.preview.requestClose(),
     paste: (text) => parts.terminal.paste(text),
     copy: (text) => void writeText(text).then(() => parts.terminal.hint(t("common.copied"))),
     dropOnTerminal: (x, y, paths) => parts.terminal.dropOnTerminal(x, y, paths),
     openPath: (s, path) => parts.files.openPath(s, path),
-    previewFile(s, path) {
+    previewFile(s, path, reveal) {
       // 预览属于当前会话：先切到该会话（已是当前会话时不变）
       if (store.get().activeId !== s.id) activate(s.id);
-      if (store.get().activeId === s.id) parts.files.preview(s, path);
+      if (store.get().activeId === s.id) parts.files.preview(s, path, reveal);
     },
+    editorChanged: reportEditor,
+    editorSelection() {
+      const sel = parts.preview.selection();
+      return sel && { path: sel.path, text: sel.text };
+    },
+    filesTarget: () => parts.files.searchTarget(),
+    findIn: (scope) => parts.search.openFind(scope),
     suggestRoot: (id) => parts.files.suggestRoot(id),
     setTermFont(size) {
       writeStore(TERM_FONT_KEY, size === null ? null : String(size));
@@ -250,6 +317,22 @@ export function createApp(store: Store<AppState>, send: (msg: ClientMsg) => void
       win.setFocus();
       if (store.get().sessions.some((s) => s.id === id)) activate(id);
       else pendingActivate = id;
+    },
+    /** MCP open_in_editor：当前会话立即打开并定位；其它会话标为未读，切过去时再打开（不打断用户）。已拖出的会话由其独立窗口处理 */
+    openInEditor(m: OpenInEditor) {
+      if (detached.has(m.sessionId)) return;
+      const st = store.get();
+      const s = st.sessions.find((x) => x.id === m.sessionId);
+      if (!s) return;
+      const reveal = m.line ? { line: m.line, col: m.col ?? undefined } : undefined;
+      if (m.focus) {
+        const win = getCurrentWindow();
+        win.unminimize();
+        win.setFocus();
+      }
+      if (st.activeId === s.id) return parts.files.preview(s, m.path, reveal);
+      pendingOpen.set(s.id, { path: m.path, reveal });
+      store.set({ unread: new Set([...st.unread, s.id]) });
     },
     /** 后台通知：非当前会话标为未读 */
     notify(id: number) {

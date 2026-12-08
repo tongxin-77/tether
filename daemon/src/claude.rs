@@ -126,7 +126,7 @@ fn read_stdin() -> Option<String> {
 
 /// TETHER_PIPE 为不含 `\\.\pipe\` 前缀的管道名；兼容带前缀的写法，且只取最后一段：
 /// Claude Code 经 Git Bash 运行 hook 时，MSYS 转换环境变量会把开头的 `\\` 改成 `\`
-fn pipe_path(pipe: &str) -> String {
+pub(crate) fn pipe_path(pipe: &str) -> String {
     let name = pipe.trim().rsplit(['\\', '/']).next().unwrap_or_default();
     format!(r"\\.\pipe\{name}")
 }

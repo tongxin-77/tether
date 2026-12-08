@@ -1,22 +1,25 @@
-// 变更面板（默认在 bottom 槽位）：页签「未提交」（文件表 + 带新旧行号的 diff）与「提交」（最近提交 + 选中提交的改动），
-// 页签条与 diff 文件头合成一行（设计稿 docs/design/05-dense-c4-onebar.html）。未提交改动读 store.changes（changes-refresher 维护），
-// diff 与提交历史经 GitSource 懒加载；远程会话还没有 log / show 通道，「提交」只列 Changes 结果里的最近提交、不看详情。
+// 变更面板（默认在 bottom 槽位）：页签「未提交」（文件表）与「提交」（最近提交，选中的提交下列出其改动的文件），
+// 页签条与选中项的信息合成一行（设计稿 docs/design/05-dense-c4-onebar.html）。点文件在主区域打开 diff 标签（preview.ts 的 DiffDoc），
+// 面板内不显示 diff。未提交改动读 store.changes（changes-refresher 维护），diff 与提交历史经 GitSource 懒加载；
+// 远程会话还没有 log / show 通道，「提交」只列 Changes 结果里的最近提交、不看详情。
 // 开关即 store.changesOpen（Ctrl+Shift+J、卡片头改动芯片）；焦点在面板内时 Esc 收起；上缘拖动调整高度并记在本机。
-// 放在 left / right 槽位时为窄版：列表在上、diff 在下（样式见 styles.css 的 .slot-left / .slot-right）
+// 放在 left / right 槽位时为窄版（样式见 styles.css 的 .slot-left / .slot-right）
+import { pathEl } from "../diff-view";
 import type { GitSource, GitTarget } from "../git-source";
-import { type ChangedFile, type Commit, classifyDiff, parseDecor, parseNumstat, relTime } from "../git-utils";
+import { type ChangedFile, type Commit, type DiffSource, type FileStat, diffTabKey, diffTabLabel, joinRepoPath, commitParts, parseDecor, parseNumstat, relTime } from "../git-utils";
 import { type MessageKey, fmtDateTime, fmtNum, onLocaleChange, t, tn } from "../i18n";
 import { icon } from "../icons";
+import type { DiffDoc } from "../preview";
 import type { SessionInfo } from "../protocol";
 import { type Component, type Ctx, html } from "../ui/component";
+import { restoreFocus } from "../ui/focus";
 import { shallow } from "../ui/store";
 import { type Workspace, groupSessions, workspaceOf } from "../workspace";
 
 const HEIGHT_KEY = "tether.changes.height";
 const DEFAULT_H = 300;
 const MIN_H = 120;
-/** diff 显示的行数上限、「提交」页签列出的提交数 */
-const DIFF_LINES = 3000;
+/** 「提交」页签列出的提交数 */
 const LOG_LIMIT = 100;
 
 type Tab = "work" | "log";
@@ -39,16 +42,6 @@ const readHeight = () => {
 
 const LETTER: Record<ChangedFile["kind"], string> = { modified: "M", added: "A", deleted: "D", renamed: "R", conflict: "U", untracked: "?" };
 
-/** 「目录/」淡色 + 文件名加粗（未跟踪目录以 / 结尾，整段算名字） */
-function pathEl(cls: string, p: string) {
-  const i = p.replace(/\/$/, "").lastIndexOf("/");
-  const s = el("span", cls);
-  if (i >= 0) s.append(el("span", "dir", p.slice(0, i + 1)));
-  s.append(el("b", "", p.slice(i + 1)));
-  s.title = p;
-  return s;
-}
-
 /** +a −d（为 0 的一侧不显示） */
 function numsEl(add: number | null, del: number | null) {
   const s = el("span", "nums");
@@ -65,25 +58,6 @@ function barEl(add: number | null, del: number | null) {
   const g = Math.round((5 * (add ?? 0)) / total);
   for (let i = 0; i < 5; i++) b.append(el("i", i < g ? "g" : "r"));
   return b;
-}
-
-/** 带新旧行号的 diff；files 为多文件 diff（提交）各文件的名字，按 diff --git 的先后插文件头 */
-function diffEl(text: string, cut: boolean, files?: string[]) {
-  const { lines, truncated } = classifyDiff(text, DIFF_LINES);
-  const box = el("div", "diff");
-  let fi = 0;
-  for (const l of lines) {
-    if (l.kind === "meta") {
-      if (files && l.text.startsWith("diff ")) box.append(pathEl("dfile", files[fi++] ?? l.text));
-      continue;
-    }
-    const row = el("div", `dl ${l.kind}`);
-    row.append(el("span", "n", l.old === undefined ? "" : String(l.old)), el("span", "n", l.new === undefined ? "" : String(l.new)), el("span", "c", l.kind === "hunk" ? l.text : l.text.slice(1)));
-    box.append(row);
-  }
-  if (!box.childElementCount) return el("div", "cp-note", t("changes.noDiff"));
-  if (cut || truncated) box.append(el("div", "cp-note warn", t("git.truncated", { lines: DIFF_LINES })));
-  return box;
 }
 
 export function createChangesPanel(ctx: Ctx, git: GitSource): Component {
@@ -103,31 +77,28 @@ export function createChangesPanel(ctx: Ctx, git: GitSource): Component {
           <button class="ib cp-close" data-i18n-title="changes.collapse">${icon("x")}</button>
         </div>
       </div>
-      <div class="cp-body">
-        <div class="cp-list" tabindex="0"></div>
-        <div class="cp-diff"></div>
-      </div>
+      <div class="cp-list" tabindex="0"></div>
     </section>`);
   const $ = (sel: string) => root.querySelector<HTMLElement>(sel)!;
   const list = $(".cp-list");
-  const out = $(".cp-diff");
   const nameEl = $(".cp-name");
   const statEl = $(".cp-stat");
   const wsBtn = $(".cp-ws");
   const histBtn = $(".cp-hist");
   const esc = keymap.esc(() => store.set({ changesOpen: false }));
   let unbind: (() => void) | undefined;
+  /** 打开面板前的焦点，收起时还原 */
+  let prevFocus: Element | null = null;
 
   let tab: Tab = "work";
-  /** 未提交：选中的文件；已显示的 diff 对应的「工作区 + 路径 + 状态 + 行数」（不变就不重新拉取） */
+  /** 未提交：选中的文件 */
   let sel: string | undefined;
-  let diffKey: string | undefined;
-  let diffSeq = 0;
   /** 提交：本地已读取的列表（按工作区与 HEAD 缓存）与选中的提交 */
   let log: { key: string; commits: Commit[] | string } | undefined;
   let logSeq = 0;
   let selCommit: string | undefined;
-  let showKey: string | undefined;
+  /** 选中提交的改动（工作区 + 哈希为 key）：文件列表与按文件拆开的 patch；读取中 / 失败时为提示文字 */
+  let show: { key: string; data: { files: FileStat[]; parts: (string | undefined)[]; last: number; truncated: boolean } | string } | undefined;
   let showSeq = 0;
 
   root.style.height = `${readHeight()}px`;
@@ -149,6 +120,51 @@ export function createChangesPanel(ctx: Ctx, git: GitSource): Component {
   /** 预览用的会话：当前会话在该工作区则用它，否则用工作区里第一个未退出的 */
   function sessionOf(w: Workspace): SessionInfo | undefined {
     return w.sessions.find((s) => s.id === store.get().activeId) ?? w.sessions.find((s) => s.status !== "exited");
+  }
+  const rootOf = (w: Workspace) => store.get().changes.get(w.key)?.root ?? w.dir;
+
+  /** diff 标签的名字、标记与悬停提示 */
+  function docOf(w: Workspace, src: DiffSource, load: DiffDoc["load"], version?: DiffDoc["version"]): DiffDoc {
+    const label = diffTabLabel(src, joinRepoPath(rootOf(w), src.path, !!w.host), t("changes.diffTag"));
+    return { key: diffTabKey(src), ...label, path: src.path, load, version, ws: version && w.key };
+  }
+
+  /** 在主区域打开未提交文件的 diff 标签；随 store.changes 刷新（状态或行数变了重新读取，文件已无变更时显示空状态） */
+  function openWorkDiff(w: Workspace, path: string) {
+    const root = rootOf(w);
+    actions.openDiff(
+      docOf(
+        w,
+        { kind: "work", ws: w.key, path },
+        async () => {
+          const target = targetOf(w);
+          if (!target) throw new Error(t("changes.noData"));
+          const f = store.get().changes.get(w.key)?.files.find((i) => i.path === path);
+          return git.diff(target, root, path, f?.kind === "untracked");
+        },
+        (st) => {
+          const cs = st.changes.get(w.key);
+          if (!cs) return null;
+          const f = cs.files.find((i) => i.path === path);
+          return f && [f.xy, f.add, f.del].join("\0");
+        },
+      ),
+    );
+  }
+
+  /** 在主区域打开提交中某个文件的 diff 标签（patch 已随提交读取，片段已按路径对应到 numstat 各行） */
+  function openCommitDiff(w: Workspace, c: Commit, i: number) {
+    const cur = show;
+    if (!cur || typeof cur.data === "string") return;
+    const { files, parts, last, truncated } = cur.data;
+    const text = parts[i];
+    actions.openDiff(
+      docOf(w, { kind: "commit", ws: w.key, hash: c.hash, short: c.short, path: files[i].path }, async () => ({
+        text: text ?? "",
+        // patch 被截断：缺失的文件（空内容 + 截断 = 「未包含此文件」）与只剩一部分的最后一段标为截断
+        truncated: truncated && (text === undefined || i === last),
+      })),
+    );
   }
 
   function render() {
@@ -177,8 +193,7 @@ export function createChangesPanel(ctx: Ctx, git: GitSource): Component {
     statEl.replaceChildren();
     if (!w || !cs || !cs.files.length) {
       list.replaceChildren(el("div", "cp-note", t(!w ? "changes.noWorkspace" : !cs ? "changes.noData" : "changes.clean")));
-      out.replaceChildren();
-      sel = diffKey = undefined;
+      sel = undefined;
       return;
     }
     const f = cs.files.find((i) => i.path === sel) ?? cs.files[0];
@@ -196,7 +211,12 @@ export function createChangesPanel(ctx: Ctx, git: GitSource): Component {
       else if (file.add === null) row.append(el("span", "bin", t("git.binary")));
       else row.append(el("span", "a", file.add ? `+${fmtNum(file.add)}` : ""), el("span", "d", file.del ? `−${fmtNum(file.del)}` : ""));
       row.append(barEl(file.add, file.del));
-      row.addEventListener("click", () => select(file.path));
+      row.addEventListener("click", () => {
+        select(file.path);
+        openWorkDiff(w, file.path);
+        // diff 标签打开时焦点给了主区域：拿回列表，↑↓ / Enter 继续可用
+        list.focus();
+      });
       row.addEventListener("dblclick", () => openPreview(file));
       return row;
     });
@@ -206,7 +226,6 @@ export function createChangesPanel(ctx: Ctx, git: GitSource): Component {
     nameEl.replaceChildren(pathEl("diff-name", f.path));
     if (f.kind === "untracked") statEl.append(el("span", "new", t("changes.new")));
     else statEl.append(numsEl(f.add, f.del));
-    loadDiff(w, f);
   }
 
   function select(path: string) {
@@ -215,37 +234,13 @@ export function createChangesPanel(ctx: Ctx, git: GitSource): Component {
     list.querySelector(".tr.on")?.scrollIntoView({ block: "nearest" });
   }
 
-  /** 选中文件的 diff：状态与行数都没变时保留已显示的 */
-  async function loadDiff(w: Workspace, f: ChangedFile) {
-    const key = [w.key, f.path, f.xy, f.add, f.del].join("\0");
-    if (key === diffKey) return;
-    diffKey = key;
-    const seq = ++diffSeq;
-    const target = targetOf(w);
-    const dir = store.get().changes.get(w.key)?.root ?? w.dir;
-    out.replaceChildren(el("div", "cp-note", t("git.loadingDiff")));
-    out.scrollTop = 0;
-    let node: HTMLElement;
-    try {
-      if (!target) throw new Error(t("changes.noData"));
-      const d = await git.diff(target, dir, f.path, f.kind === "untracked");
-      node = diffEl(d.text, d.truncated);
-    } catch (e) {
-      node = el("pre", "cp-note err", errText(e));
-      // 失败不缓存：下次刷新重试
-      if (seq === diffSeq) diffKey = undefined;
-    }
-    if (seq === diffSeq) out.replaceChildren(node);
-  }
-
-  /** Enter / 双击：在应用内预览（删除的文件与未跟踪的目录除外） */
+  /** 双击：在应用内打开文件本身（删除的文件与未跟踪的目录除外） */
   function openPreview(f: ChangedFile) {
     const w = currentWs();
     const cs = w && store.get().changes.get(w.key);
     const s = w && sessionOf(w);
     if (!w || !cs || !s || f.kind === "deleted" || f.path.endsWith("/")) return;
-    const path = w.host ? `${cs.root.replace(/\/$/, "")}/${f.path}` : `${cs.root.replace(/[\\/]$/, "")}\\${f.path.replace(/\//g, "\\")}`;
-    actions.previewFile(s, path);
+    actions.previewFile(s, joinRepoPath(cs.root, f.path, !!w.host));
   }
 
   // ---------------- 提交 ----------------
@@ -255,7 +250,6 @@ export function createChangesPanel(ctx: Ctx, git: GitSource): Component {
     statEl.replaceChildren();
     if (!w) {
       list.replaceChildren(el("div", "cp-note", t("changes.noWorkspace")));
-      out.replaceChildren();
       return;
     }
     const cs = store.get().changes.get(w.key);
@@ -272,13 +266,13 @@ export function createChangesPanel(ctx: Ctx, git: GitSource): Component {
     }
     if (typeof commits === "string") {
       list.replaceChildren(el("div", "cp-note", commits));
-      out.replaceChildren();
       return;
     }
     const c = commits.find((i) => i.hash === selCommit) ?? commits[0];
     selCommit = c?.hash;
     const now = Date.now();
-    const rows = commits.map((cm) => {
+    const rows: HTMLElement[] = [];
+    for (const cm of commits) {
       const row = el("button", cm === c ? "cr on" : "cr");
       row.tabIndex = -1;
       const m = el("span", "m");
@@ -290,23 +284,51 @@ export function createChangesPanel(ctx: Ctx, git: GitSource): Component {
         selCommit = cm.hash;
         render();
       });
-      return row;
-    });
-    list.replaceChildren(...(rows.length ? rows : [el("div", "cp-note", t("git.noCommits"))]));
-    if (!c) {
-      out.replaceChildren();
-      showKey = undefined;
-      return;
+      rows.push(row);
+      // 选中的提交下列出其改动的文件，点击在主区域打开该文件的 diff 标签
+      if (cm === c) rows.push(commitFiles(w, cm));
     }
+    list.replaceChildren(...(rows.length ? rows : [el("div", "cp-note", t("git.noCommits"))]));
+    if (!c) return;
     const copy = el("button", "hash cp-copy", c.short);
     copy.title = t("git.copyHash", { hash: c.hash });
     copy.addEventListener("click", () => actions.copy(c.hash));
     nameEl.replaceChildren(copy, el("span", "cp-subj", c.subject));
     statEl.append(el("span", "cp-meta", `${c.author} · ${relTime(c.time, now)}`));
+  }
+
+  /** 选中提交的文件列表（远程没有详情；本地按需读取 show 并缓存） */
+  function commitFiles(w: Workspace, c: Commit): HTMLElement {
+    const box = el("div", "cp-cfiles");
     if (w.host) {
-      showKey = undefined;
-      out.replaceChildren(el("div", "cp-note", t("changes.remoteNoDetail")));
-    } else void loadShow(w, c);
+      box.append(el("div", "cp-note", t("changes.remoteNoDetail")));
+      return box;
+    }
+    const key = `${w.key}\0${c.hash}`;
+    if (show?.key !== key) {
+      show = { key, data: t("git.loadingDiff") };
+      void loadShow(w, c, key);
+    }
+    const data = show.data;
+    if (typeof data === "string") {
+      box.append(el("div", "cp-note", data));
+      return box;
+    }
+    data.files.forEach((f, i) => {
+      const row = el("button", "tr");
+      row.tabIndex = -1;
+      row.append(el("span"), pathEl("p", f.path));
+      if (f.add === null) row.append(el("span", "bin", t("git.binary")));
+      else row.append(el("span", "a", f.add ? `+${fmtNum(f.add)}` : ""), el("span", "d", f.del ? `−${fmtNum(f.del)}` : ""));
+      row.append(barEl(f.add, f.del));
+      row.addEventListener("click", () => {
+        openCommitDiff(w, c, i);
+        list.focus();
+      });
+      box.append(row);
+    });
+    if (!data.files.length) box.append(el("div", "cp-note", t("git.noFiles")));
+    return box;
   }
 
   async function loadLog(w: Workspace, key: string) {
@@ -322,36 +344,20 @@ export function createChangesPanel(ctx: Ctx, git: GitSource): Component {
     render();
   }
 
-  async function loadShow(w: Workspace, c: Commit) {
-    const key = `${w.key}\0${c.hash}`;
-    if (key === showKey) return;
-    showKey = key;
+  async function loadShow(w: Workspace, c: Commit, key: string) {
     const seq = ++showSeq;
-    out.replaceChildren(el("div", "cp-note", t("git.loadingDiff")));
-    out.scrollTop = 0;
-    let node: HTMLElement;
+    let data: NonNullable<typeof show>["data"];
     try {
       const r = await git.show(w.dir, c.hash);
       const files = parseNumstat(r.numstat);
-      node = el("div", "cp-commit");
-      const fl = el("div", "cp-cfiles");
-      for (const f of files) {
-        const row = el("button", "tr");
-        row.append(el("span"), pathEl("p", f.path));
-        if (f.add === null) row.append(el("span", "bin", t("git.binary")));
-        else row.append(el("span", "a", f.add ? `+${fmtNum(f.add)}` : ""), el("span", "d", f.del ? `−${fmtNum(f.del)}` : ""));
-        row.append(barEl(f.add, f.del));
-        // numstat 与 patch 的文件顺序一致：点击滚动到对应的文件头
-        row.addEventListener("click", () => node.querySelectorAll(".dfile")[files.indexOf(f)]?.scrollIntoView({ block: "start" }));
-        fl.append(row);
-      }
-      if (!files.length) fl.append(el("div", "cp-note", t("git.noFiles")));
-      node.append(fl, diffEl(r.diff, r.truncated, files.map((f) => f.path)));
+      data = { files, ...commitParts(files, r.diff), truncated: r.truncated };
     } catch (e) {
-      node = el("pre", "cp-note err", errText(e));
-      if (seq === showSeq) showKey = undefined;
+      data = errText(e);
     }
-    if (seq === showSeq) out.replaceChildren(node);
+    if (seq !== showSeq || show?.key !== key) return;
+    // 失败也按 key 记下（不反复重试）；换个提交再选回、或重新打开面板时重新读取
+    show = { key, data };
+    render();
   }
 
   // ---------------- 交互 ----------------
@@ -385,8 +391,8 @@ export function createChangesPanel(ctx: Ctx, git: GitSource): Component {
     } else if (ev.key === "Enter" && tab === "work") {
       ev.preventDefault();
       const w = currentWs();
-      const f = w && store.get().changes.get(w.key)?.files.find((i) => i.path === sel);
-      if (f) openPreview(f);
+      if (w && sel !== undefined) openWorkDiff(w, sel);
+      list.focus();
     }
   });
   for (const b of root.querySelectorAll<HTMLElement>(".cp-tab")) {
@@ -436,20 +442,27 @@ export function createChangesPanel(ctx: Ctx, git: GitSource): Component {
     handle.addEventListener("pointerup", onUp);
   });
 
-  // 别处（文件栏「查看变更」）要求选中某文件：切到「未提交」并选中，随后清空请求；须先于下面的打开处理，打开时即按它渲染
+  // 别处（文件栏「查看变更」）要求查看某文件的改动：在主区域打开它的 diff 标签，随后清空请求；面板正显示该工作区时同时选中
   store.select(
     (s) => s.changesSel,
-    (path) => {
-      if (path === null) return;
-      tab = "work";
-      sel = path;
+    (req) => {
+      if (req === null) return;
       store.set({ changesSel: null });
-      if (!root.hidden) select(path);
+      const st = store.get();
+      const w = groupSessions(st.sessions, st.roots).find((i) => i.key === req.ws);
+      if (!w) return;
+      openWorkDiff(w, req.path);
+      if (currentWs()?.key === w.key) {
+        tab = "work";
+        if (root.hidden) sel = req.path;
+        else select(req.path);
+      }
     },
   );
   store.select(
     (s) => s.changesOpen,
     (open) => {
+      if (open && root.hidden) prevFocus = document.activeElement;
       root.hidden = !open;
       if (open) {
         render();
@@ -457,10 +470,11 @@ export function createChangesPanel(ctx: Ctx, git: GitSource): Component {
         list.focus();
       } else {
         esc(false);
-        diffKey = showKey = undefined;
-        diffSeq++;
+        show = undefined;
         showSeq++;
-        actions.focusTerminal(true);
+        // 终端随槽位尺寸变化由其 ResizeObserver 重新 fit；焦点还给打开前的元素或主区域当前标签
+        restoreFocus(prevFocus, actions);
+        prevFocus = null;
       }
     },
   );
@@ -471,7 +485,8 @@ export function createChangesPanel(ctx: Ctx, git: GitSource): Component {
   );
   store.select((s) => [s.changes, s.changesWs, s.activeId, s.roots, s.sessions], render, shallow);
   onLocaleChange(() => {
-    diffKey = showKey = undefined;
+    // 读取中 / 失败的提示文字按新语言重新生成
+    if (typeof show?.data === "string") show = undefined;
     render();
   });
 

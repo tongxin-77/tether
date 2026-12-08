@@ -67,8 +67,8 @@ export interface AppState {
   changesOpen: boolean;
   /** 变更面板显示的工作区 key；null 跟随当前会话（切换会话时复位） */
   changesWs: string | null;
-  /** 要在变更面板中选中的文件（相对仓库根，同 ChangedFile.path）；面板接收后清为 null */
-  changesSel: string | null;
+  /** 要打开 diff 标签的未提交文件（工作区 key + 相对仓库根的路径，同 ChangedFile.path）；变更面板接收后清为 null */
+  changesSel: { ws: string; path: string } | null;
 }
 
 /** 逐项 Object.is 比较（select 多个字段时用） */

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { marked } from "marked";
-import { MAX_EDIT, chunkLines, editBlock, editorLang, groupBlocks, htmlDepth, previewKind } from "./preview-utils";
+import { MAX_EDIT, chunkLines, editBlock, editorLang, groupBlocks, htmlDepth, previewKind, sectionForLine } from "./preview-utils";
 import { yamlProblems } from "./yaml-check";
 
 describe("previewKind", () => {
@@ -24,8 +24,13 @@ describe("previewKind", () => {
     expect(previewKind("x.template")).toBe("text");
     expect(previewKind("README.md.template")).toBe("md");
   });
+  it("源码在应用内按文本打开（SVG 除外）", () => {
+    for (const p of ["a.ts", "b.TSX", "c.mjs", "lib.rs", "main.go", "x.py", "A.java", "a.c", "a.hpp", "P.cs", "index.html", "a.htm", "s.css", "s.scss", "q.sql", "App.xaml", "a.csproj"]) {
+      expect(previewKind(p), p).toBe("text");
+    }
+    expect(previewKind("logo.svg")).toBeNull();
+  });
   it("其它类型不预览", () => {
-    expect(previewKind("a.html")).toBeNull();
     expect(previewKind("a.txt.gz")).toBeNull();
     expect(previewKind("md")).toBeNull();
     expect(previewKind("a.exe")).toBeNull();
@@ -49,8 +54,19 @@ describe("editorLang", () => {
     expect(editorLang("env.example")).toBe("properties");
     expect(editorLang(".editorconfig")).toBe("properties");
   });
+  it("源码按扩展名选语言", () => {
+    const cases: [string, string][] = [
+      ["a.ts", "typescript"], ["a.d.ts", "typescript"], ["a.mts", "typescript"], ["a.cts", "typescript"], ["A.TSX", "tsx"],
+      ["a.js", "javascript"], ["a.mjs", "javascript"], ["a.cjs", "javascript"], ["a.jsx", "jsx"],
+      ["lib.rs", "rust"], ["main.go", "go"], ["x.py", "python"], ["x.pyi", "python"], ["A.java", "java"],
+      ["a.c", "cpp"], ["a.h", "cpp"], ["a.cpp", "cpp"], ["a.cc", "cpp"], ["a.cxx", "cpp"], ["a.hpp", "cpp"], ["a.hh", "cpp"],
+      ["P.cs", "csharp"], ["index.html", "html"], ["a.HTM", "html"], ["s.css", "css"], ["s.less", "css"], ["s.scss", "scss"], ["s.sass", "sass"],
+      ["q.sql", "sql"], ["pom.xml", "xml"], ["logo.svg", "xml"], ["App.xaml", "xml"], ["a.csproj", "xml"], ["a.ts.example", "typescript"],
+    ];
+    for (const [p, lang] of cases) expect(editorLang(p), p).toBe(lang);
+  });
   it("没有语言包的按纯文本", () => {
-    for (const p of ["a.txt", "a.log", "pom.xml", "Dockerfile", ".gitignore", "a.ps1", "x.csv", "a.bin.example"]) {
+    for (const p of ["a.txt", "a.log", "Dockerfile", ".gitignore", "a.ps1", "x.csv", "a.bin.example"]) {
       expect(editorLang(p), p).toBe("plain");
     }
   });
@@ -142,5 +158,27 @@ describe("groupBlocks", () => {
     const parts = groupBlocks(marked.lexer(md, { gfm: true }), 1).map((g) => marked.parser(g, { gfm: true }));
     expect(parts.length).toBeGreaterThan(3);
     expect(parts.join("")).toBe(whole);
+  });
+});
+
+describe("sectionForLine", () => {
+  const chunks = [{ lines: 200 }, { lines: 200 }, { lines: 50 }];
+  it("按累计行数落到段与段内偏移", () => {
+    expect(sectionForLine(chunks, 1)).toEqual({ index: 0, within: 0 });
+    expect(sectionForLine(chunks, 200)).toEqual({ index: 0, within: 199 });
+    expect(sectionForLine(chunks, 201)).toEqual({ index: 1, within: 0 });
+    expect(sectionForLine(chunks, 420)).toEqual({ index: 2, within: 19 });
+  });
+  it("超出落在最后一段末尾；非法行号按第 1 行；没有段时为 0", () => {
+    expect(sectionForLine(chunks, 9999)).toEqual({ index: 2, within: 49 });
+    expect(sectionForLine(chunks, 0)).toEqual({ index: 0, within: 0 });
+    expect(sectionForLine([], 5)).toEqual({ index: 0, within: 0 });
+  });
+  it("与 chunkLines 的分段一致", () => {
+    const lines = Array.from({ length: 450 }, (_, i) => `l${i + 1}`);
+    const cs = chunkLines(lines.join(`
+`));
+    const { index, within } = sectionForLine(cs, 333);
+    expect(cs[index].text.split(/\r?\n/)[within]).toBe("l333");
   });
 });

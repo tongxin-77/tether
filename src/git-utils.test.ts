@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildChangeSet, classifyDiff, filterRefs, graphRuns, parseDecor, parseLog, parseNumstat, parseNumstatZ, parseRefs, parseStatusV2, relTime, switchTarget } from "./git-utils";
+import { buildChangeSet, classifyDiff, commitParts, diffTabKey, diffTabLabel, filterRefs, graphRuns, joinRepoPath, parseDecor, parseLog, parseNumstat, parseNumstatZ, numstatNewPath, parseRefs, parseStatusV2, patchPartPath, relTime, splitPatch, switchTarget, unquotePath } from "./git-utils";
 
 const US = "\x1f";
 
@@ -257,5 +257,75 @@ describe("buildChangeSet", () => {
   it("干净的仓库没有文件；分离 HEAD 时分支为提交前 7 位", () => {
     const cs = buildChangeSet({ root: "/r", status: ["# branch.oid 1234567890ab", "# branch.head (detached)", ""].join(Z), numstat: "", log: "" });
     expect([cs.files, cs.added, cs.branch, cs.commits]).toEqual([[], 0, "1234567", []]);
+  });
+});
+
+describe("splitPatch", () => {
+  it("按 diff --git 拆成各文件片段，片段内的 +diff 行不算分界", () => {
+    const a = "diff --git a/x b/x\nindex 1..2\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+diff not a header\n";
+    const b = "diff --git a/y b/y\n@@ -0,0 +1 @@\n+y\n";
+    expect(splitPatch(a + b)).toEqual([a, b]);
+  });
+
+  it("空输出没有片段", () => {
+    expect(splitPatch("")).toEqual([]);
+  });
+
+  it("内容里的 \\r、U+2028 之后的 diff 不算分界", () => {
+    const a = "diff --git a/x b/x\n@@ -1 +1 @@\n-a\rdiff --git oops diff --git nope\n+b\n";
+    const b = "diff --git a/y b/y\n@@ -0,0 +1 @@\n+y\n";
+    expect(splitPatch(a + b)).toEqual([a, b]);
+  });
+});
+
+describe("commitParts", () => {
+  it("类型变更产生同一路径的两段：合并到 numstat 的同一行，后面的文件不错位", () => {
+    const a1 = "diff --git a/a.txt b/a.txt\ndeleted file mode 100644\n--- a/a.txt\n+++ /dev/null\n@@ -1 +0,0 @@\n-x\n";
+    const a2 = "diff --git a/a.txt b/a.txt\nnew file mode 120000\n--- /dev/null\n+++ b/a.txt\n@@ -0,0 +1 @@\n+target\n";
+    const b = "diff --git a/b.txt b/b.txt\n--- a/b.txt\n+++ b/b.txt\n@@ -1 +1 @@\n-1\n+2\n";
+    const c = "diff --git a/c.txt b/c.txt\n--- a/c.txt\n+++ b/c.txt\n@@ -1 +1 @@\n-3\n+4\n";
+    const files = parseNumstat("1\t1\ta.txt\n1\t1\tb.txt\n1\t1\tc.txt\n");
+    const r = commitParts(files, a1 + a2 + b + c);
+    expect(r.parts).toEqual([a1 + a2, b, c]);
+    expect(r.last).toBe(2);
+  });
+
+  it("重命名（含 {old => new} 形式）、引号路径、被截断而缺失的文件", () => {
+    const ren = "diff --git a/src/old.ts b/src/new.ts\nsimilarity index 90%\nrename from src/old.ts\nrename to src/new.ts\n";
+    const quoted = 'diff --git "a/\\344\\270\\255.txt" "b/\\344\\270\\255.txt"\n--- "a/\\344\\270\\255.txt"\n+++ "b/\\344\\270\\255.txt"\n@@ -1 +1 @@\n-a\n+b\n';
+    const files = parseNumstat('2\t1\tsrc/{old.ts => new.ts}\n1\t1\t"\\344\\270\\255.txt"\n5\t0\tlater.ts\n');
+    const r = commitParts(files, ren + quoted);
+    expect(r.parts).toEqual([ren, quoted, undefined]);
+    expect(r.last).toBe(1);
+  });
+
+  it("没有内容改动（仅模式变化）时按 diff --git 头对半取路径", () => {
+    const p = "diff --git a/run me.sh b/run me.sh\nold mode 100644\nnew mode 100755\n";
+    expect(patchPartPath(p)).toBe("run me.sh");
+    expect(numstatNewPath("x => y")).toBe("y");
+    expect(numstatNewPath("a/{ => b}/c.ts")).toBe("a/b/c.ts");
+    expect(unquotePath('"\\344\\270\\255\\t.txt"')).toBe("中\t.txt");
+  });
+});
+
+describe("diff 标签", () => {
+  const work = { kind: "work", ws: "C:\\r", path: "src/a.ts" } as const;
+  const commit = { kind: "commit", ws: "C:\\r", hash: "abcdef0123", short: "abcdef0", path: "src/a.ts" } as const;
+
+  it("未提交与提交的同一文件 key 不同；同一提交同一文件 key 相同", () => {
+    expect(diffTabKey(work)).not.toBe(diffTabKey(commit));
+    expect(diffTabKey(commit)).toBe(diffTabKey({ ...commit }));
+    expect(diffTabKey(commit)).not.toBe(diffTabKey({ ...commit, hash: "other" }));
+  });
+
+  it("标签名为文件名；未提交标「变更」，提交标短哈希；悬停为完整路径", () => {
+    expect(diffTabLabel(work, "C:\\r\\src\\a.ts", "变更")).toEqual({ name: "a.ts", tag: "变更", tip: "C:\\r\\src\\a.ts" });
+    expect(diffTabLabel(commit, "C:\\r\\src\\a.ts", "变更")).toEqual({ name: "a.ts", tag: "abcdef0", tip: "C:\\r\\src\\a.ts\nabcdef0" });
+    expect(diffTabLabel({ ...work, path: "newdir/" }, "x", "t").name).toBe("newdir");
+  });
+
+  it("joinRepoPath：本地用反斜杠，远程用 /", () => {
+    expect(joinRepoPath("C:\\r\\", "src/a.ts", false)).toBe("C:\\r\\src\\a.ts");
+    expect(joinRepoPath("/home/u/r/", "src/a.ts", true)).toBe("/home/u/r/src/a.ts");
   });
 });

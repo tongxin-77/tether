@@ -149,6 +149,108 @@ export function classifyDiff(text: string, maxLines: number): { lines: DiffLine[
   return { lines, truncated: all.length > maxLines };
 }
 
+/** 多文件 patch（git show）按行首（开头或 \n 之后）的 `diff --git ` 拆成各文件的片段；
+ *  内容里的 \r、U+2028 等不算分界。类型变更（普通文件 ↔ 符号链接）同一路径会有相邻两段 */
+export function splitPatch(diff: string): string[] {
+  const HEAD = "diff --git ";
+  const starts: number[] = [];
+  if (diff.startsWith(HEAD)) starts.push(0);
+  for (let i = diff.indexOf(`\n${HEAD}`); i >= 0; i = diff.indexOf(`\n${HEAD}`, i + 1)) starts.push(i + 1);
+  return starts.map((s, k) => diff.slice(s, starts[k + 1] ?? diff.length));
+}
+
+/** git 的 C 风格引号路径（core.quotePath：非 ASCII 为 \ooo 八进制字节）还原；不带引号的原样返回 */
+export function unquotePath(s: string): string {
+  if (s.length < 2 || s[0] !== '"' || s[s.length - 1] !== '"') return s;
+  const bytes: number[] = [];
+  const esc: Record<string, number> = { a: 7, b: 8, t: 9, n: 10, v: 11, f: 12, r: 13, '"': 34, "\\": 92 };
+  const body = s.slice(1, -1);
+  for (let i = 0; i < body.length; i++) {
+    const c = body[i];
+    if (c !== "\\") {
+      bytes.push(...new TextEncoder().encode(c));
+      continue;
+    }
+    const oct = /^[0-7]{3}/.exec(body.slice(i + 1));
+    if (oct) {
+      bytes.push(parseInt(oct[0], 8));
+      i += 3;
+    } else {
+      const n = body[i + 1];
+      bytes.push(esc[n] ?? n.charCodeAt(0));
+      i++;
+    }
+  }
+  return new TextDecoder().decode(new Uint8Array(bytes));
+}
+
+/** numstat 的路径（重命名为 `old => new` 或 `dir/{old => new}/f`）→ 改动后的路径 */
+export function numstatNewPath(p: string): string {
+  const path = unquotePath(p);
+  if (/\{[^{}]* => [^{}]*\}/.test(path)) return path.replace(/\{[^{}]* => ([^{}]*)\}/, "$1").replace(/\/{2,}/g, "/");
+  const i = path.indexOf(" => ");
+  return i >= 0 ? path.slice(i + 4) : path;
+}
+
+/** patch 片段的文件路径（改动后的；删除时为原路径）：优先 rename to / +++ b/ / --- a/，否则按 `diff --git a/P b/P` 对半取 */
+export function patchPartPath(part: string): string {
+  const lines = part.split("\n", 12).map((l) => l.replace(/\r$/, ""));
+  const pick = (prefix: string, strip: string) => {
+    const l = lines.find((x) => x.startsWith(prefix));
+    if (!l) return undefined;
+    const raw = unquotePath(l.slice(prefix.length));
+    return raw.startsWith(strip) ? raw.slice(strip.length) : raw;
+  };
+  const renamed = pick("rename to ", "") ?? pick("copy to ", "");
+  if (renamed !== undefined) return renamed;
+  const plus = pick("+++ ", "b/");
+  if (plus !== undefined && plus !== "/dev/null") return plus;
+  const minus = pick("--- ", "a/");
+  if (minus !== undefined && minus !== "/dev/null") return minus;
+  const head = lines[0].slice("diff --git ".length);
+  if (head.startsWith('"')) {
+    // "a/…" "b/…"：取第二个引号串
+    const m = /^"(?:[^"\\]|\\.)*" ("(?:[^"\\]|\\.)*")$/.exec(head);
+    if (m) return unquotePath(m[1]).replace(/^b\//, "");
+  }
+  // a/P b/P（无重命名时两边相同）
+  const n = (head.length - 5) / 2;
+  return Number.isInteger(n) && n > 0 ? head.slice(2, 2 + n) : head.replace(/^a\//, "");
+}
+
+/** 把 patch 片段按路径对应到 numstat 各行（同一路径的多段依次合并）：返回与 files 同序的片段，缺失（被截断）的为 undefined；
+ *  last 为 patch 中最后一段所属文件的下标（截断时该文件只有一部分） */
+export function commitParts(files: readonly FileStat[], diff: string): { parts: (string | undefined)[]; last: number } {
+  const byPath = new Map<string, string>();
+  let lastPath: string | undefined;
+  for (const part of splitPatch(diff)) {
+    const p = patchPartPath(part);
+    byPath.set(p, (byPath.get(p) ?? "") + part);
+    lastPath = p;
+  }
+  const paths = files.map((f) => numstatNewPath(f.path));
+  return { parts: paths.map((p) => byPath.get(p)), last: lastPath === undefined ? -1 : paths.indexOf(lastPath) };
+}
+
+/** diff 标签的来源：未提交改动，或某次提交中的文件（path 相对仓库根） */
+export type DiffSource = { kind: "work"; ws: string; path: string } | { kind: "commit"; ws: string; hash: string; short: string; path: string };
+
+/** diff 标签的去重 key：同一来源同一文件只开一个标签 */
+export function diffTabKey(s: DiffSource): string {
+  return s.kind === "work" ? `work\0${s.ws}\0${s.path}` : `commit\0${s.ws}\0${s.hash}\0${s.path}`;
+}
+
+/** 仓库根 + 相对路径（/ 分隔）→ 完整路径：远程用 /，本地用 \ */
+export function joinRepoPath(root: string, rel: string, remote: boolean): string {
+  return remote ? `${root.replace(/\/$/, "")}/${rel}` : `${root.replace(/[\\/]$/, "")}\\${rel.replace(/\//g, "\\")}`;
+}
+
+/** diff 标签的名字（文件名）、标记（未提交为 workTag，提交为短哈希）与悬停提示（完整路径；提交另起一行附短哈希） */
+export function diffTabLabel(s: DiffSource, fullPath: string, workTag: string): { name: string; tag: string; tip: string } {
+  const name = s.path.replace(/\/$/, "").split("/").pop() || s.path;
+  return s.kind === "work" ? { name, tag: workTag, tip: fullPath } : { name, tag: s.short, tip: `${fullPath}\n${s.short}` };
+}
+
 /** 提交的相对时间（sec 为 Unix 秒，now 为毫秒） */
 export function relTime(sec: number, now: number): string {
   return fmtAgo(now / 1000 - sec);

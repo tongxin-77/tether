@@ -31,14 +31,17 @@ mod git;
 mod history;
 mod hub;
 mod image;
+mod mcp;
 mod memory;
 mod notify;
 mod recent;
 mod saved;
 mod session;
 mod ssh;
+mod search;
 mod stats;
 mod sudo;
+mod workspace;
 
 use session::{Gui, Shared, State};
 
@@ -54,6 +57,8 @@ fn main() {
         Some("--uninstall") => return log!("--uninstall: {:?}", uninstall()),
         // Claude Code hook 调用：发一条事件给 daemon 后退出，不输出任何内容
         Some("hook") => return claude::run_hook(),
+        // MCP 客户端（Claude Code 等）以 stdio 启动：桥接到常驻 daemon，stdout 只写 JSON-RPC
+        Some("mcp") => return mcp::bridge::run(),
         #[cfg(debug_assertions)]
         Some("--crash-test") => return crash::crash_test(std::env::args().nth(2).as_deref().unwrap_or("av")),
         _ => {}
@@ -103,6 +108,10 @@ fn uninstall() -> std::io::Result<()> {
     let (run, _) = HKCU.create_subkey(RUN_KEY)?;
     let r1 = run.delete_value(RUN_VALUE);
     let r2 = HKCU.delete_subkey_all(AUMID_KEY);
+    // 用户级 MCP 条目指向即将删除的 exe 会让所有 Claude 会话报错：只用文件方式移除（不调用 claude CLI，避免卡住卸载）
+    if let Some(p) = mcp::register::claude_json_path() {
+        log!("--uninstall 移除 MCP 注册：{:?}", mcp::register::disable_file(&p));
+    }
     r1.and(r2)
 }
 
@@ -123,6 +132,9 @@ async fn serve(state: Shared) {
     image::start_cleanup();
     // 会话卡片的内存占用：有 GUI 连接时周期采样推送
     memory::start(state.clone());
+    // MCP 桥的独立管道（与主管道分开：旧 daemon 没有它，桥据此识别旧版本，不会顶掉 GUI）
+    tokio::spawn(mcp::server::serve(state.clone()));
+    mcp::register::sync_on_start(&state);
     let mut conn = 0u64;
     loop {
         let connected = server.connect().await;

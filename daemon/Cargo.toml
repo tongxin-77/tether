@@ -28,6 +28,11 @@ tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-native-certs = "0.8.5"
 futures-util = { version = "0.3", default-features = false, features = ["sink"] }
+# 工作区搜索（GUI Find in Files / Go to File 与 MCP 工具共用）：ripgrep 的库 crate，遵守 .gitignore
+ignore = "0.4.35"
+grep-searcher = "0.1.18"
+grep-regex = "0.1.15"
+grep-matcher = "0.1.10"
 # hub 协议的 machine-id（UUID v4）
 uuid = { version = "1.29.2", features = ["v4"] }
 # 保持进程 MTA（CoIncrementMTAUsage，见 notify.rs）、播放提示音（PlaySoundW）与崩溃日志（SetUnhandledExceptionFilter，见 crash.rs）；

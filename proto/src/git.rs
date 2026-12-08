@@ -169,6 +169,12 @@ pub fn file_diff(dir: &str, path: &str, untracked: bool) -> Result<(String, bool
     run(dir, &[&base[..], &[if head { "HEAD" } else { "--cached" }, "--", path]].concat(), Some(DIFF_LIMIT), &[])
 }
 
+/// path（文件或目录，相对 dir）下的未跟踪文件（不含被忽略的），'/' 分隔、相对仓库根
+pub fn untracked(dir: &str, path: &str) -> Result<Vec<String>, Error> {
+    let (out, _) = run(dir, &["ls-files", "--others", "--exclude-standard", "--full-name", "--", path], Some(DIFF_LIMIT), &[])?;
+    Ok(out.lines().filter(|l| !l.is_empty()).map(str::to_string).collect())
+}
+
 // ---------------- 输出解析（规则同 GUI 的 git-utils.ts） ----------------
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -335,6 +335,34 @@ pub static TABLE: &[Entry] = &[
     ("hub.proto_mismatch", ["协议不兼容：hub 使用协议 {hub}，本机为 {local}", "Incompatible protocol: the hub uses protocol {hub}, this machine uses {local}", "協定不相容：hub 使用協定 {hub}，本機為 {local}", "プロトコルに互換性がありません：hub はプロトコル {hub}、このマシンは {local} です"]),
     ("hub.welcome_timeout", ["超时：{secs} 秒内未收到 hub 的 welcome", "Timed out: no welcome from the hub within {secs} s", "逾時：{secs} 秒內未收到 hub 的 welcome", "タイムアウト：{secs} 秒以内に hub から welcome を受信しませんでした"]),
     ("hub.idle_timeout", ["{secs} 秒内未收到 hub 的任何数据，判定断线", "No data from the hub for {secs} s; treating the connection as lost", "{secs} 秒內未收到 hub 的任何資料，判定斷線", "{secs} 秒間 hub からデータを受信しなかったため、切断とみなしました"]),
+    // ---------------- 工作区搜索 ----------------
+    ("search.remote_unsupported", ["搜索暂只支持本地会话", "Search is only available for local sessions", "搜尋暫時只支援本機工作階段", "検索は現在ローカル セッションでのみ使用できます"]),
+    ("search.empty_query", ["搜索内容不能为空", "The search text is empty", "搜尋內容不可為空", "検索文字列が空です"]),
+    ("search.invalid_regex", ["正则表达式无效：{error}", "Invalid regular expression: {error}", "規則運算式無效：{error}", "正規表現が無効です：{error}"]),
+    ("search.invalid_glob", ["文件掩码无效：{error}", "Invalid file mask: {error}", "檔案遮罩無效：{error}", "ファイル マスクが無効です：{error}"]),
+    // ---------------- MCP ----------------
+    ("mcp.remote_unsupported", ["Tether 工具暂只支持本地会话", "Tether tools are only available for local sessions", "Tether 工具暫時只支援本機工作階段", "Tether ツールは現在ローカル セッションでのみ使用できます"]),
+    ("mcp.no_workspace", ["无法确定工作区：请在项目目录中运行", "Cannot determine the workspace: run from a project folder", "無法確定工作區：請在專案目錄中執行", "ワークスペースを特定できません：プロジェクト フォルダーで実行してください"]),
+    ("mcp.path_invalid", ["路径无效：{path}", "Invalid path: {path}", "路徑無效：{path}", "パスが無効です：{path}"]),
+    ("mcp.path_not_found", ["路径不存在：{path}", "Path does not exist: {path}", "路徑不存在：{path}", "パスが存在しません：{path}"]),
+    ("mcp.path_outside", ["路径不在工作区内：{path}", "Path is outside the workspace: {path}", "路徑不在工作區內：{path}", "パスがワークスペースの外にあります：{path}"]),
+    ("mcp.not_a_file", ["不是文件：{path}", "Not a file: {path}", "不是檔案：{path}", "ファイルではありません：{path}"]),
+    ("mcp.bad_args", ["参数错误：{error}", "Invalid arguments: {error}", "參數錯誤：{error}", "引数が無効です：{error}"]),
+    (
+        "mcp.old_daemon",
+        [
+            "Tether 后台是旧版本（升级后尚未重启后台），请在 Tether 中点“重启后台”",
+            "The Tether background service is an older version (not restarted since the update). Click \"Restart background\" in Tether",
+            "Tether 背景服務是舊版本（升級後尚未重新啟動），請在 Tether 中點「重新啟動背景服務」",
+            "Tether のバックグラウンド サービスが旧バージョンです（更新後に再起動されていません）。Tether で「バックグラウンドを再起動」をクリックしてください",
+        ],
+    ),
+    ("mcp.daemon_not_running", ["Tether 未运行", "Tether is not running", "Tether 未執行", "Tether が実行されていません"]),
+    ("mcp.gui_not_connected", ["Tether 窗口未打开", "The Tether window is not open", "Tether 視窗未開啟", "Tether のウィンドウが開いていません"]),
+    ("mcp.no_session", ["没有打开此工作区的 Tether 会话", "No Tether session is open for this workspace", "沒有開啟此工作區的 Tether 工作階段", "このワークスペースの Tether セッションが開いていません"]),
+    ("mcp.notify_rate", ["通知过于频繁，请稍后再试", "Too many notifications; try again in a few seconds", "通知過於頻繁，請稍後再試", "通知が多すぎます。数秒後にもう一度お試しください"]),
+    ("mcp.claude_not_found", ["未检测到 Claude Code", "Claude Code was not found", "未偵測到 Claude Code", "Claude Code が見つかりません"]),
+    ("mcp.write_conflict", ["{path} 正被频繁改写，稍后重试", "{path} is being changed repeatedly; try again later", "{path} 正被頻繁改寫，稍後重試", "{path} が頻繁に変更されています。後でもう一度お試しください"]),
 ];
 
 #[cfg(test)]

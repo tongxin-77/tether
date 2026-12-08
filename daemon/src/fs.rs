@@ -388,7 +388,7 @@ fn decode_text(buf: Vec<u8>) -> (String, Option<TextEncoding>) {
 }
 
 /// 按系统 ANSI 代码页严格解码（遇非法字节返回 None）；代码页本身是 UTF-8 时无意义，直接返回 None
-fn ansi_decode(buf: &[u8]) -> Option<String> {
+pub(crate) fn ansi_decode(buf: &[u8]) -> Option<String> {
     use windows_sys::Win32::Globalization::{CP_ACP, CP_UTF8, GetACP, MB_ERR_INVALID_CHARS, MultiByteToWideChar};
     let len = i32::try_from(buf.len()).ok()?;
     // SAFETY: 输入 / 输出缓冲区及其长度均来自有效切片
@@ -435,7 +435,7 @@ fn encode_text(text: &str, encoding: TextEncoding, crlf: bool) -> Res<Vec<u8>> {
     })
 }
 
-fn acp() -> u32 {
+pub(crate) fn acp() -> u32 {
     // SAFETY: 无参数的系统调用
     unsafe { windows_sys::Win32::Globalization::GetACP() }
 }
@@ -493,10 +493,16 @@ async fn write_text(end: End<'_>, w: WriteReq) -> Res<Reply> {
 
 /// 本地原子写：同目录写临时文件并落盘，再 ReplaceFileW 替换（保留原文件的属性、ACL、创建时间）；
 /// 符号链接写到其目标；只读文件拒绝；文件已不存在时直接新建
-fn replace_local(path: &str, bytes: &[u8]) -> Res<()> {
+pub(crate) fn replace_local(path: &str, bytes: &[u8]) -> Res<()> {
+    replace_local_checked(path, bytes, || true).map(|_| ())
+}
+
+/// 同 replace_local，但临时文件写好并落盘后、替换前调用 check：返回 false 时删除临时文件、不替换，结果为 Ok(false)
+/// （调用方据此在最后一刻判断目标是否已被别人改写）。目标不存在时直接写入，不调用 check
+pub(crate) fn replace_local_checked(path: &str, bytes: &[u8], check: impl FnOnce() -> bool) -> Res<bool> {
     use std::io::Write;
     let Ok(target) = std::fs::canonicalize(path) else {
-        return std::fs::write(path, bytes).map_err(at(path));
+        return std::fs::write(path, bytes).map(|_| true).map_err(at(path));
     };
     if std::fs::metadata(&target).map_err(at(path))?.permissions().readonly() {
         return Err(tr!("fs.readonly", path = path));
@@ -508,9 +514,12 @@ fn replace_local(path: &str, bytes: &[u8]) -> Res<()> {
         f.write_all(bytes)?;
         f.sync_all()?;
         drop(f);
-        replace_file(&target, &tmp)
+        if !check() {
+            return Ok(false);
+        }
+        replace_file(&target, &tmp).map(|_| true)
     })();
-    if result.is_err() {
+    if !matches!(result, Ok(true)) {
         let _ = std::fs::remove_file(&tmp);
     }
     result.map_err(at(path))

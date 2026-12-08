@@ -15,8 +15,15 @@ pub mod i18n;
 /// 贴图文件的类型校验与保存（daemon 的 hub 贴图与 GUI 粘贴剪贴板图片共用）
 pub mod image;
 
-/// 管道协议版本：GUI 与 daemon 互发 Hello 时携带。0.1.0 的 daemon 不认识 Hello（视为 0），也不支持 Shutdown
-pub const PROTO_VERSION: u32 = 1;
+/// GUI 与 MCP 共用的工作区搜索类型
+pub mod search;
+
+/// MCP 桥（`tetherd mcp`）↔ daemon 的 `-mcp` 管道协议
+pub mod mcp;
+
+/// 管道协议版本：GUI 与 daemon 互发 Hello 时携带。0.1.0 的 daemon 不认识 Hello（视为 0），也不支持 Shutdown；
+/// 2 = 新增搜索、编辑器上下文、OpenInEditor、MCP 注册消息（GUI 据此判断是否显示搜索功能）
+pub const PROTO_VERSION: u32 = 2;
 
 /// 本地命名管道名，按用户名区分，同一用户只会有一个 daemon；debug 构建用 `tetherd-dev-`，与安装版隔离
 pub fn pipe_name() -> String {
@@ -166,6 +173,9 @@ pub struct Config {
     /// 旧配置无此字段时为 None，按 zh-CN
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub locale: Option<String>,
+    /// 自动把 tether 注册为 Claude Code 用户级 MCP server；旧配置无此字段时为开。只由 SetMcp 修改（SetConfig 保留旧值）
+    #[serde(default = "default_true")]
+    pub mcp: bool,
 }
 
 /// 管理服务器（hub）连接设置
@@ -225,6 +235,7 @@ impl Default for Config {
             completions: Vec::new(),
             hub: HubConfig::default(),
             locale: None,
+            mcp: true,
         }
     }
 }
@@ -681,6 +692,45 @@ pub enum ClientMsg {
         #[serde(default)]
         use_saved: bool,
     },
+    /// 工作区内容搜索（仅本地会话）：root 为结果相对路径的基准（工作区根），scope 为限定的目录或文件（绝对路径，须在 root 内），
+    /// None 为整个 root。新请求取消该 GUI 之前未完成的搜索。daemon 以同一 req_id 推送若干 SearchHits，最后 SearchDone
+    SearchText {
+        req_id: u64,
+        session_id: u32,
+        root: String,
+        #[serde(default)]
+        scope: Option<String>,
+        query: search::SearchQuery,
+    },
+    /// 取消搜索；req_id 不是当前搜索时忽略
+    SearchCancel { req_id: u64 },
+    /// 按文件名模糊查找（Go to File），遵守 .gitignore；回 FileHits
+    FindFiles {
+        req_id: u64,
+        session_id: u32,
+        root: String,
+        query: String,
+        #[serde(default)]
+        max: u32,
+    },
+    /// 编辑器上下文上报（防抖 300ms）：path 为 None 表示该会话当前没有打开文档；selection 最多 10000 字符
+    EditorContext {
+        session_id: u32,
+        #[serde(default)]
+        path: Option<String>,
+        #[serde(default)]
+        line: u32,
+        #[serde(default)]
+        col: u32,
+        #[serde(default)]
+        selection: Option<String>,
+        #[serde(default)]
+        open_files: Vec<String>,
+    },
+    /// 查询 MCP 注册状态，daemon 回 McpStatus
+    GetMcp,
+    /// 开 / 关 MCP 自动注册（持久化到 Config.mcp），daemon 回 McpStatus
+    SetMcp { enabled: bool },
 }
 
 /// daemon → GUI
@@ -776,6 +826,46 @@ pub enum ServerMsg {
     /// 会话中的 Claude Code 异常退出（进程已不在、未触发 SessionEnd）：GUI 复位该会话 xterm 的鼠标跟踪 / 备用缓冲等模式
     /// （只写给本地 xterm，不发给 pty）。旧 GUI 不认识此类型，解析失败即丢弃
     ResetModes { id: u32 },
+    /// 一批搜索结果（按文件分组，同一文件不跨批）
+    SearchHits { req_id: u64, files: Vec<search::FileMatches> },
+    /// 搜索结束：truncated 为达到 max_results 上限；cancelled 为被取消 / 被新请求覆盖；error 为非法正则、目录不存在、远程会话等
+    SearchDone {
+        req_id: u64,
+        files: u32,
+        matches: u32,
+        truncated: bool,
+        cancelled: bool,
+        error: Option<String>,
+        elapsed_ms: u64,
+    },
+    /// FindFiles 的结果（已按分数排序）
+    FileHits {
+        req_id: u64,
+        files: Vec<search::FileHit>,
+        total: u32,
+        truncated: bool,
+        error: Option<String>,
+    },
+    /// MCP open_in_editor：在该会话的预览标签中打开文件并定位。旧 GUI 不认识此类型，丢弃
+    OpenInEditor {
+        session_id: u32,
+        path: String,
+        #[serde(default)]
+        line: Option<u32>,
+        #[serde(default)]
+        col: Option<u32>,
+        #[serde(default)]
+        focus: bool,
+    },
+    /// MCP 注册状态：enabled 为配置开关；registered 为 ~/.claude.json 中已有指向本程序的条目；
+    /// outdated 为条目存在但 command 不是当前 stable_exe；path 为 .claude.json 路径；error 为本次操作的错误
+    McpStatus {
+        enabled: bool,
+        registered: bool,
+        outdated: bool,
+        path: String,
+        error: Option<String>,
+    },
 }
 
 /// 单个本地会话的内存占用
@@ -797,7 +887,7 @@ mod tests {
     #[test]
     fn hello_and_shutdown_wire_format() {
         let hello = super::ClientMsg::Hello { version: "0.1.1".into(), proto: super::PROTO_VERSION };
-        assert_eq!(serde_json::to_string(&hello).unwrap(), r#"{"type":"hello","version":"0.1.1","proto":1}"#);
+        assert_eq!(serde_json::to_string(&hello).unwrap(), r#"{"type":"hello","version":"0.1.1","proto":2}"#);
         let shutdown: super::ClientMsg = serde_json::from_str(r#"{"type":"shutdown"}"#).unwrap();
         assert!(matches!(shutdown, super::ClientMsg::Shutdown));
         let reply: super::ServerMsg = serde_json::from_str(r#"{"type":"hello","version":"0.1.1","proto":1}"#).unwrap();
@@ -1036,5 +1126,75 @@ mod tests {
         info.name_custom = true;
         assert_eq!(info.display_name(), "p");
         assert!(serde_json::to_string(&info).unwrap().contains(r#""nameCustom":true,"claudeTitle":"修复登录""#));
+    }
+
+    #[test]
+    fn search_messages_json() {
+        let json = r#"{"type":"searchText","reqId":1,"sessionId":2,"root":"C:\\r","query":{"query":"x","isRegex":true,"include":["*.ts"]}}"#;
+        let msg: super::ClientMsg = serde_json::from_str(json).unwrap();
+        let super::ClientMsg::SearchText { req_id: 1, session_id: 2, scope: None, query, .. } = msg else { panic!() };
+        assert!(query.is_regex && !query.case_sensitive && query.include == ["*.ts"] && query.max_results == 0);
+        let hits = super::ServerMsg::SearchHits {
+            req_id: 1,
+            files: vec![super::search::FileMatches {
+                path: "a/b.rs".into(),
+                matches: vec![super::search::LineMatch { line: 3, col: 5, text: "abc".into(), ranges: vec![[0, 1]] }],
+            }],
+        };
+        assert_eq!(
+            serde_json::to_string(&hits).unwrap(),
+            r#"{"type":"searchHits","reqId":1,"files":[{"path":"a/b.rs","matches":[{"line":3,"col":5,"text":"abc","ranges":[[0,1]]}]}]}"#
+        );
+        let done = super::ServerMsg::SearchDone { req_id: 1, files: 1, matches: 2, truncated: false, cancelled: true, error: None, elapsed_ms: 7 };
+        assert_eq!(
+            serde_json::to_string(&done).unwrap(),
+            r#"{"type":"searchDone","reqId":1,"files":1,"matches":2,"truncated":false,"cancelled":true,"error":null,"elapsedMs":7}"#
+        );
+        let find: super::ClientMsg = serde_json::from_str(r#"{"type":"findFiles","reqId":3,"sessionId":2,"root":"r","query":"pv"}"#).unwrap();
+        assert!(matches!(find, super::ClientMsg::FindFiles { max: 0, .. }));
+        let cancel: super::ClientMsg = serde_json::from_str(r#"{"type":"searchCancel","reqId":3}"#).unwrap();
+        assert!(matches!(cancel, super::ClientMsg::SearchCancel { req_id: 3 }));
+        let fh = super::ServerMsg::FileHits {
+            req_id: 3,
+            files: vec![super::search::FileHit { path: "a".into(), score: 9, positions: vec![0] }],
+            total: 1,
+            truncated: false,
+            error: None,
+        };
+        assert_eq!(
+            serde_json::to_string(&fh).unwrap(),
+            r#"{"type":"fileHits","reqId":3,"files":[{"path":"a","score":9,"positions":[0]}],"total":1,"truncated":false,"error":null}"#
+        );
+        let ctx: super::ClientMsg = serde_json::from_str(r#"{"type":"editorContext","sessionId":2,"path":"C:\\a.ts","line":3,"col":1,"openFiles":["x"]}"#).unwrap();
+        assert!(matches!(ctx, super::ClientMsg::EditorContext { selection: None, line: 3, .. }));
+    }
+
+    #[test]
+    fn open_in_editor_json() {
+        let msg = super::ServerMsg::OpenInEditor { session_id: 2, path: "C:\\a.ts".into(), line: Some(3), col: None, focus: false };
+        assert_eq!(
+            serde_json::to_string(&msg).unwrap(),
+            r#"{"type":"openInEditor","sessionId":2,"path":"C:\\a.ts","line":3,"col":null,"focus":false}"#
+        );
+    }
+
+    #[test]
+    fn mcp_status_json() {
+        let msg = super::ServerMsg::McpStatus { enabled: true, registered: false, outdated: false, path: "p".into(), error: None };
+        assert_eq!(
+            serde_json::to_string(&msg).unwrap(),
+            r#"{"type":"mcpStatus","enabled":true,"registered":false,"outdated":false,"path":"p","error":null}"#
+        );
+        assert!(matches!(serde_json::from_str(r#"{"type":"getMcp"}"#).unwrap(), super::ClientMsg::GetMcp));
+        assert!(matches!(serde_json::from_str(r#"{"type":"setMcp","enabled":false}"#).unwrap(), super::ClientMsg::SetMcp { enabled: false }));
+    }
+
+    #[test]
+    fn config_mcp_defaults_on() {
+        let old: super::Config = serde_json::from_str(r#"{"shell":"auto"}"#).unwrap();
+        assert!(old.mcp);
+        assert!(super::Config::default().mcp);
+        let off: super::Config = serde_json::from_str(r#"{"mcp":false}"#).unwrap();
+        assert!(!off.mcp);
     }
 }

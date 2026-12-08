@@ -165,13 +165,40 @@ export function beforeConnect() {
 }
 
 /** 连接成功后调用：GUI 已在连接时发出 Hello，尚未收到回复则等待，超时按旧版 daemon 处理 */
+/** 主窗口每次收到 Hello 记下协议版本，供不连接 daemon 的独立窗口读取（同源共用 localStorage） */
+const PROTO_KEY = "tether.daemonProto";
+const detachedWindow = new URLSearchParams(location.search).has("detached");
+
+/** daemon 的管道协议版本；主窗口未收到 Hello 时为 undefined，独立窗口取主窗口记下的值（没有则 undefined）。新功能按它判断旧 daemon */
+export const daemonProto = (): number | undefined => {
+  if (daemon) return daemon.proto;
+  if (!detachedWindow) return undefined;
+  try {
+    const v = Number(localStorage.getItem(PROTO_KEY));
+    return Number.isInteger(v) && localStorage.getItem(PROTO_KEY) !== null ? v : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
 export function afterConnect() {
   if (!daemon) helloTimer = setTimeout(() => onHello(null, 0), HELLO_TIMEOUT);
+}
+
+/** 收到 daemon 的 Hello（含重启后台后的新 daemon）后通知：按新协议版本启用 / 刷新依赖新消息的界面 */
+const helloListeners = new Set<() => void>();
+export function onDaemonHello(fn: () => void): () => void {
+  helloListeners.add(fn);
+  return () => helloListeners.delete(fn);
 }
 
 export async function onHello(daemonVersion: string | null, proto: number) {
   clearTimeout(helloTimer);
   daemon = { version: daemonVersion, proto };
+  try {
+    localStorage.setItem(PROTO_KEY, String(proto));
+  } catch {}
+  for (const fn of helloListeners) fn();
   const own = await version;
   const banner = $("daemon-old-banner");
   const show = daemonVersion !== own;

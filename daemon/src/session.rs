@@ -45,7 +45,25 @@ pub struct State {
     pending: Vec<saved::Saved>,
     /// 管理服务器（hub）客户端
     pub hub: hub::Hub,
+    /// GUI 当前的内容搜索 (req_id, 取消标志)；新请求、GUI 断开 / 被顶替时取消
+    pub gui_search: Option<(u64, Arc<std::sync::atomic::AtomicBool>)>,
+    /// GUI 上报的各会话编辑器上下文（MCP get_editor_context 用）；GUI 断开 / 被顶替时清空
+    pub editor: HashMap<u32, EditorCtx>,
 }
+
+/// 编辑器上下文：当前文档路径、光标、选区与打开的文档
+#[derive(Clone)]
+pub struct EditorCtx {
+    pub path: Option<String>,
+    pub line: u32,
+    pub col: u32,
+    pub selection: Option<String>,
+    pub open_files: Vec<String>,
+    pub at: Instant,
+}
+
+/// 编辑器上下文中选区的最大字符数
+const SELECTION_MAX: usize = 10_000;
 
 pub struct Gui {
     pub conn: u64,
@@ -196,6 +214,11 @@ impl Gui {
             let _ = self.tx.send(json + "\n");
         }
     }
+
+    /// GUI 当前激活的会话
+    pub fn active(&self) -> Option<u32> {
+        self.active
+    }
 }
 
 impl State {
@@ -243,6 +266,10 @@ impl State {
     pub fn set_gui(&mut self, gui: Option<Gui>) {
         self.gui = gui;
         self.prompts.clear();
+        if let Some((_, flag)) = self.gui_search.take() {
+            flag.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+        self.editor.clear();
     }
 
     /// 有交互提示在等 GUI 回复（连接测试据此暂停计时）
@@ -354,8 +381,9 @@ pub fn dispatch(state: &Shared, conn: u64, msg: ClientMsg) -> bool {
         }
         ClientMsg::GetConfig => st.send_config(),
         ClientMsg::SetConfig { mut config } => {
-            // 语言只由 SetLocale 修改
+            // 语言只由 SetLocale 修改，MCP 注册开关只由 SetMcp 修改
             config.locale = st.config.locale.clone();
+            config.mcp = st.config.mcp;
             // 丢弃 ~/.ssh/config 中已不存在的 alias 的覆盖项
             let ssh = config::ssh_config_hosts();
             config.hosts.retain(|h| h.source == HostSource::Tether || ssh.iter().any(|s| s.id == h.id));
@@ -518,6 +546,25 @@ pub fn dispatch(state: &Shared, conn: u64, msg: ClientMsg) -> bool {
                 _ => None,
             };
             drop(tokio::spawn(hub::test(state.clone(), req_id, address, allow_insecure, token)));
+        }
+        ClientMsg::SearchText { req_id, session_id, root, scope, query } => {
+            crate::search::gui::start_text(state, st, req_id, session_id, root, scope, query)
+        }
+        ClientMsg::SearchCancel { req_id } => crate::search::gui::cancel(st, req_id),
+        ClientMsg::FindFiles { req_id, session_id, root, query, max } => {
+            crate::search::gui::find_files(state, st, req_id, session_id, root, query, max)
+        }
+        ClientMsg::EditorContext { session_id, path, line, col, selection, open_files } => {
+            let selection = selection.map(|s| s.chars().take(SELECTION_MAX).collect());
+            st.editor.insert(session_id, EditorCtx { path, line, col, selection, open_files, at: Instant::now() });
+        }
+        ClientMsg::GetMcp => crate::mcp::register::push_status(state, st.config.mcp, None),
+        ClientMsg::SetMcp { enabled } => {
+            st.config.mcp = enabled;
+            if let Err(e) = config::save(&st.config) {
+                log!("保存配置失败：{e}");
+            }
+            crate::mcp::register::apply(state);
         }
         // 先落盘会话列表再退出：GUI 重连时拉起（可能是更新后的）tetherd.exe，按 sessions.json 恢复会话
         ClientMsg::Shutdown => {
@@ -764,6 +811,8 @@ pub fn remove(st: &mut State, id: u32) -> Option<Session> {
     if let Some(g) = st.gui.as_mut() {
         g.attached.remove(&id);
     }
+    // 编辑器上下文随会话失效（MCP get_editor_context 不再返回已关闭会话的文件与选区）
+    st.editor.remove(&id);
     // 先推 Recent 再推 Sessions：GUI 收到空列表显示空状态时已包含刚关闭的这条
     if let Some(s) = &removed {
         recent::push(&mut st.recent, &s.info);

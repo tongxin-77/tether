@@ -11,6 +11,7 @@ import { clampFilesWidth } from "./term-utils";
 import { claudeMentions } from "./claude-paths";
 import { resolveInput } from "./fs-path";
 import type { SessionInfo } from "./protocol";
+import type { Reveal } from "./search-utils";
 import { type Component, type Ctx, html } from "./ui/component";
 import { ask, type MenuItem, showMenu } from "./ui/dialogs";
 import { overlay } from "./ui/layout";
@@ -90,6 +91,8 @@ interface Deps {
   dropElsewhere: (x: number, y: number, paths: string[]) => void;
   /** 在应用内预览 / 编辑 */
   openPreview: (f: OpenFile, edit?: boolean) => void;
+  /** 打开 Find in Files，范围限定为该目录 / 文件 */
+  findIn: (scope: { path: string; isDir: boolean }) => void;
 }
 
 export interface FilesPanel extends Component {
@@ -101,8 +104,10 @@ export interface FilesPanel extends Component {
   suggestRoot(id: number): void;
   /** 终端输出中的文件路径链接（失败静默） */
   openPath(s: SessionInfo, path: string): void;
-  /** 在应用内预览文本文件（s 须为当前会话） */
-  preview(s: SessionInfo, path: string): void;
+  /** 在应用内预览文本文件（s 须为当前会话；未知类型按文本）；reveal 为打开后定位 */
+  preview(s: SessionInfo, path: string, reveal?: Reveal): void;
+  /** 文件树获得焦点且只选中一项时的该项（Ctrl+Shift+F 的搜索范围）；远程会话为 undefined */
+  searchTarget(): { path: string; isDir: boolean } | undefined;
   /** daemon 的文件树消息 */
   onMessage(m: FsServerMsg): void;
   /** 文件栏当前浏览目录：仅本地会话，盘符列表除外 */
@@ -249,6 +254,7 @@ export function createFiles(ctx: Ctx): FilesPanel {
     paste: actions.paste,
     dropElsewhere: actions.dropOnTerminal,
     openPreview: (f, edit) => void actions.openPreview(f, edit),
+    findIn: actions.findIn,
   };
   try {
     opened = localStorage.getItem(STORE_KEY) !== "0";
@@ -307,6 +313,14 @@ export function createFiles(ctx: Ctx): FilesPanel {
     if (!s || !row) return;
     const t = tree(s);
     const path = row.dataset.path!;
+    // 双击按第二次 click 判定：每次 click 都会 render() 重建行，第二次按下落在新节点上，浏览器不再派发 dblclick
+    if (ev.detail === 2 && !ev.ctrlKey && !ev.shiftKey) {
+      if (row.dataset.dir) enter(s, path);
+      else if (row.dataset.gone) return;
+      else if (previewKind(path)) preview(s, path);
+      else openFile(s, path);
+      return;
+    }
     if (ev.ctrlKey) {
       if (!t.selected.delete(path)) t.selected.add(path);
       t.anchor = path;
@@ -339,16 +353,6 @@ export function createFiles(ctx: Ctx): FilesPanel {
     const t = tree(s);
     if (ev.code === "KeyC") copySelection(s, t);
     else paste(s, dirFor(s, t, rowFor(t.anchor)));
-  });
-  treeEl.addEventListener("dblclick", (ev) => {
-    const s = deps.active();
-    const row = rowOf(ev.target);
-    if (!s || !row) return;
-    const path = row.dataset.path!;
-    if (row.dataset.dir) enter(s, path);
-    else if (row.dataset.gone) return;
-    else if (previewKind(path)) preview(s, path);
-    else openFile(s, path, isHtml(path) ? "browser" : "default");
   });
   panel.addEventListener("contextmenu", async (ev) => {
     ev.preventDefault();
@@ -384,7 +388,8 @@ export function createFiles(ctx: Ctx): FilesPanel {
     forget: forgetFiles,
     suggestRoot,
     openPath: openPathQuiet,
-    preview: (s, path) => void preview(s, path),
+    preview: (s, path, reveal) => void preview(s, path, undefined, undefined, reveal),
+    searchTarget,
     onMessage: onFsMessage,
     dir: filesDir,
   };
@@ -424,6 +429,17 @@ function filesDir(): string | undefined {
   const s = deps.active();
   if (!s || isRemote(s)) return undefined;
   return tree(s).root || undefined;
+}
+
+/** 文件树获得焦点且只选中一项时的该项（仅本地会话） */
+function searchTarget(): { path: string; isDir: boolean } | undefined {
+  const s = deps.active();
+  if (!s || isRemote(s) || !treeEl.contains(document.activeElement)) return undefined;
+  const t = tree(s);
+  if (t.selected.size !== 1 || t.anchor === undefined || !t.selected.has(t.anchor)) return undefined;
+  const row = rowFor(t.anchor);
+  if (!row || row.dataset.gone) return undefined;
+  return { path: t.anchor, isDir: !!row.dataset.dir };
 }
 
 /** 会话关闭后丢弃其浏览状态 */
@@ -865,8 +881,15 @@ function menuItems(s: FsSession, t: Tree, row: HTMLElement | undefined, pasteCou
     if (!row) return [[refresh, () => refreshAll(s)]];
     return [[tr("files.enterFolder"), () => enter(s, row.dataset.path!)], here(row.dataset.path!), copy(row.dataset.path!)];
   }
+  // 在此目录 / 文件中查找（仅本地会话）
+  const find = (path: string, isDir: boolean, sepBefore = false): MenuItem[] => {
+    if (isRemote(s)) return [];
+    const item: MenuItem = [tr(isDir ? "files.findInDir" : "files.findInFile"), () => deps.findIn({ path, isDir })];
+    return sepBefore ? [null, item, null] : [item, null];
+  };
   if (!row) {
     return [
+      ...find(t.root, true),
       [newFolder, () => create(s, t, t.root, false)],
       [newFile, () => create(s, t, t.root, true)],
       null,
@@ -902,15 +925,18 @@ function menuItems(s: FsSession, t: Tree, row: HTMLElement | undefined, pasteCou
       kind === "md"
         ? [[tr("files.preview"), () => preview(s, path)], asText, [openDefault, () => openFile(s, path)]]
         : kind === "text"
-          ? [[tr("common.edit"), () => preview(s, path)], [openDefault, () => openFile(s, path)]]
-          : isHtml(path)
-            ? [[tr("files.openBrowser"), () => openFile(s, path, "browser")], [openDefault, () => openFile(s, path)], asText]
-            : [[tr("files.open"), () => openFile(s, path)], asText];
-    return [...open, ...(view.length ? [null, ...view] : []), ...common];
+          ? [
+              [tr("common.edit"), () => preview(s, path)],
+              ...(isHtml(path) ? [[tr("files.openBrowser"), () => openFile(s, path, "browser")] as MenuItem] : []),
+              [openDefault, () => openFile(s, path)],
+            ]
+          : [[tr("files.open"), () => openFile(s, path)], asText];
+    return [...open, ...(view.length ? [null, ...view] : []), ...find(path, false, true), ...common];
   }
   return [
     [tr("files.enterFolder"), () => enter(s, path)],
     null,
+    ...find(path, true),
     ...view,
     [newFolder, () => create(s, t, path, false)],
     [newFile, () => create(s, t, path, true)],
@@ -987,7 +1013,7 @@ function openPathQuiet(s: FsSession, path: string) {
 
 /** 读取文本并在应用内预览 / 编辑（kind 默认按文件类型，“以文本打开”强制 text）；读取期间已切换会话则不再显示。
  *  编码、换行、mtime 留在闭包里，保存时按原样带回 daemon，保存成功后更新 mtime / size */
-async function preview(s: FsSession, path: string, kind = previewKind(path) ?? "text", edit?: boolean) {
+async function preview(s: FsSession, path: string, kind = previewKind(path) ?? "text", edit?: boolean, reveal?: Reveal) {
   const r = await call({ type: "fsRead", reqId: nextId(), sessionId: s.id, path });
   if (failed(r, "files.open") || !r.file || deps.active()?.id !== s.id) return;
   let meta = r.file;
@@ -1008,6 +1034,7 @@ async function preview(s: FsSession, path: string, kind = previewKind(path) ?? "
         return {};
       },
       reload: (edit) => preview(s, path, kind, edit),
+      reveal,
     },
     edit,
   );
@@ -1037,9 +1064,9 @@ function sendToClaude(s: FsSession, t: Tree) {
   if (paths.length) deps.paste(claudeMentions(paths, s.cwd, isRemote(s)));
 }
 
-/** 打开变更面板并选中该文件（工作区 key + 相对仓库根的路径），经 store 交给变更面板 */
+/** 打开该文件的 diff 标签（工作区 key + 相对仓库根的路径），经 store 交给变更面板（它持有 git 数据源） */
 function viewChange(key: string, repoPath: string) {
-  store.set({ changesWs: key, changesSel: repoPath, changesOpen: true });
+  store.set({ changesSel: { ws: key, path: repoPath } });
 }
 
 function newSessionAt(s: FsSession, dir: string) {

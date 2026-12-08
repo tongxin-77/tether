@@ -1154,6 +1154,8 @@ li:hover .close, li.active .close { visibility: visible; }
 .pv-tab.active { color: var(--text); background: var(--surface); }
 .pv-tab-term.active { color: var(--accent-strong); }
 .pv-tab-name { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+/* diff 标签的来源标记：「变更」或提交短哈希 */
+.pv-tab-tag { flex-shrink: 0; padding: 0 5px; font: 700 calc(11px + var(--font-adj))/15px var(--f-mono); color: var(--accent-strong); background: var(--accent-soft); border-radius: 99px; }
 .pv-tab-x { flex-shrink: 0; width: 22px; height: 22px; display: grid; place-items: center; padding: 0; color: var(--text-3); background: none; border: none; border-radius: 99px; cursor: pointer; }
 .pv-tab-x:hover { color: var(--text); background: var(--raised); }
 .pv-tab-x svg.i { width: 13px; height: 13px; }
@@ -1172,6 +1174,8 @@ li:hover .close, li.active .close { visibility: visible; }
 #pv-doc > .pv-sec { content-visibility: auto; }
 #pv-doc > .pv-sec:first-child > :first-child { margin-top: 0; }
 /* 纯文本：等宽、保留空白、长行自动折行 */
+/* diff 标签：diff 自带行号与内边距，铺满宽度（宽于面板时 #pv-body 横向滚动） */
+#pv-doc.diffdoc { padding: 0; }
 #pv-doc.plain { font-family: var(--f-mono); font-size: calc(13px + var(--font-adj)); line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 4; }
 #pv-doc h1, #pv-doc h2, #pv-doc h3, #pv-doc h4, #pv-doc h5, #pv-doc h6 { margin: 1.3em 0 0.4em; font-weight: 800; line-height: 1.35; }
 #pv-doc h1 { font-size: calc(24px + var(--font-adj)); }
@@ -1414,6 +1418,9 @@ dialog .cch-dir button { flex-shrink: 0; height: 26px; padding: 0 12px; font-siz
 #cc-status { color: var(--text-3); }
 #cc-status.on { color: var(--status-done); }
 #cc-status.outdated { color: var(--status-thinking); }
+#mcp-status { color: var(--text-3); }
+#mcp-status.on { color: var(--status-done); }
+#mcp-status.outdated { color: var(--status-thinking); }
 #update-status:empty { display: none; }
 .range-ctl { display: flex; align-items: center; gap: 10px; }
 dialog input[type="range"] { width: 150px; height: 16px; padding: 0; background: none; border: none; box-shadow: none; accent-color: var(--accent); cursor: pointer; }
@@ -1590,7 +1597,7 @@ pre.gp-note { margin: 0; font-family: var(--f-mono); white-space: pre-wrap; word
 .dl.del { color: var(--text); background: var(--danger-soft); }
 
 /* ================= 变更面板（components/changes.ts；设计稿 05-dense-c4-onebar 的底部面板） ================= */
-/* 页签条与 diff 文件头合成一行，左右两栏与下方的列表 / diff 对齐；高度由拖动上缘决定（内联 height） */
+/* 页签条与选中项的信息合成一行；下方只有列表（diff 在主区域的标签中打开）；高度由拖动上缘决定（内联 height） */
 .c-changes { --cp-listw: clamp(220px, 38%, 320px); position: relative; flex: none; display: flex; flex-direction: column; min-width: 0; max-height: calc(100vh - 200px); overflow: hidden; background: var(--raised); border-radius: var(--r-md); box-shadow: 0 0 0 1px var(--border), var(--panel-edge); backdrop-filter: var(--glass-filter); outline: none; }
 .cp-resize { position: absolute; top: 0; left: 0; right: 0; z-index: 1; height: 5px; cursor: ns-resize; }
 .cp-bar { flex: none; display: grid; grid-template-columns: var(--cp-listw) minmax(0, 1fr); background: var(--surface); border-bottom: 1px solid var(--border); font-size: calc(13px + var(--font-adj)); white-space: nowrap; }
@@ -1622,9 +1629,7 @@ pre.gp-note { margin: 0; font-family: var(--f-mono); white-space: pre-wrap; word
 .c-changes .del, .c-changes .tr .d { color: var(--danger); }
 .c-changes .new { grid-column: span 2; justify-self: end; padding: 0 4px; font: 700 calc(11px + var(--font-adj))/14px var(--f-mono); color: var(--success-text); background: var(--success-soft); border-radius: 3px; }
 .c-changes .hash { color: var(--accent-strong); }
-.cp-body { flex: 1; min-height: 0; display: grid; grid-template-columns: var(--cp-listw) minmax(0, 1fr); }
-.cp-list { min-height: 0; overflow: auto; padding-bottom: 4px; font: calc(12.5px + var(--font-adj)) var(--f-mono); border-right: 1px solid var(--border); outline: none; }
-.cp-diff { min-width: 0; min-height: 0; overflow: auto; }
+.cp-list { flex: 1; min-height: 0; overflow: auto; padding-bottom: 4px; font: calc(12.5px + var(--font-adj)) var(--f-mono); outline: none; }
 /* 文件行：状态字母、路径、+、−、比例条；最后一行合计 */
 .c-changes .tr { width: 100%; display: grid; grid-template-columns: 14px minmax(0, 1fr) 38px 32px 24px; align-items: center; gap: 6px; height: 21px; padding: 0 8px; font: inherit; color: var(--text); text-align: left; background: none; border: none; cursor: pointer; }
 .c-changes .tr .p { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
@@ -1652,29 +1657,67 @@ pre.gp-note { margin: 0; font-family: var(--f-mono); white-space: pre-wrap; word
 .c-changes .ref { margin-left: 6px; padding: 0 5px; font: 700 calc(11px + var(--font-adj))/14px var(--f-mono); color: var(--text-2); background: var(--surface-hover); border-radius: 99px; }
 .c-changes .ref.head { color: var(--accent-strong); background: var(--accent-soft); }
 .c-changes .ref.tag { color: var(--warning-text); background: var(--warning-soft); }
+/* 选中提交下的文件列表（缩进在提交行之下，点击打开 diff 标签） */
 .cp-cfiles { padding: 2px 0; font: calc(12.5px + var(--font-adj)) var(--f-mono); border-bottom: 1px solid var(--border); }
-.cp-cfiles .tr { grid-template-columns: 0 minmax(0, 1fr) 38px 32px 24px; }
-/* diff：旧行号、新行号、内容（行首 +/− 由 ::before 画） */
-.c-changes .diff { width: max-content; min-width: 100%; padding: 2px 0 8px; font: calc(12.5px + var(--font-adj))/15px var(--f-mono); }
-.c-changes .dl { display: grid; grid-template-columns: 34px 34px minmax(0, 1fr); padding: 0; }
-.c-changes .dl .n { padding-right: 6px; text-align: right; color: var(--text-3); opacity: 0.8; user-select: none; }
-.c-changes .dl .c { padding: 0 12px 0 6px; }
-.c-changes .dl .c::before { content: " "; display: inline-block; width: 12px; }
-.c-changes .dl.hunk .c::before { content: none; }
-.c-changes .dl.add .c::before { content: "+"; color: var(--success-text); }
-.c-changes .dl.del .c::before { content: "−"; color: var(--danger); }
-.c-changes .dfile { display: block; margin-top: 6px; padding: 2px 8px; font-weight: 700; color: var(--text-2); background: var(--surface); border-block: 1px solid var(--border); }
-.c-changes .dfile:first-child { margin-top: 0; border-top: none; }
+.cp-cfiles .tr { grid-template-columns: 0 minmax(0, 1fr) 38px 32px 24px; padding-left: 24px; }
+/* diff（diff-view.ts，变更面板打开的 diff 标签）：旧行号、新行号、内容（行首 +/− 由 ::before 画） */
+.dv { width: max-content; min-width: 100%; padding: 2px 0 8px; font: calc(12.5px + var(--font-adj))/15px var(--f-mono); }
+.dv .dl { display: grid; grid-template-columns: 34px 34px minmax(0, 1fr); padding: 0; }
+.dv .dl .n { padding-right: 6px; text-align: right; color: var(--text-3); opacity: 0.8; user-select: none; }
+.dv .dl .c { padding: 0 12px 0 6px; }
+.dv .dl .c::before { content: " "; display: inline-block; width: 12px; }
+.dv .dl.hunk .c::before { content: none; }
+.dv .dl.add .c::before { content: "+"; color: var(--success-text); }
+.dv .dl.del .c::before { content: "−"; color: var(--danger); }
+.dv .dfile { display: block; margin-top: 6px; padding: 2px 8px; font-weight: 700; color: var(--text-2); background: var(--surface); border-block: 1px solid var(--border); }
+.dv .dfile:first-child { margin-top: 0; border-top: none; }
+.dv .dir { color: var(--text-3); }
 .cp-note { padding: 12px; font: calc(13px + var(--font-adj)) var(--f-ui); color: var(--text-3); }
 pre.cp-note { margin: 0; font-family: var(--f-mono); white-space: pre-wrap; word-break: break-word; }
 .cp-note.err { color: var(--danger); }
 .cp-note.warn { font-weight: 700; color: var(--warning-text); }
-/* 放在侧栏（left / right 槽位）时的窄版：页签行与文件头分两行，列表在上、diff 在下 */
-:is(.slot-left, .slot-right) > .c-changes .cp-bar, :is(.slot-left, .slot-right) > .c-changes .cp-body { grid-template-columns: minmax(0, 1fr); }
+/* 放在侧栏（left / right 槽位）时的窄版：页签行与选中项信息分两行 */
+:is(.slot-left, .slot-right) > .c-changes .cp-bar { grid-template-columns: minmax(0, 1fr); }
 :is(.slot-left, .slot-right) > .c-changes .cp-bl { border-right: none; border-bottom: 1px solid var(--border); }
-:is(.slot-left, .slot-right) > .c-changes .cp-body { grid-template-rows: minmax(0, 2fr) minmax(0, 3fr); }
-:is(.slot-left, .slot-right) > .c-changes .cp-list { border-right: none; border-bottom: 1px solid var(--border); }
 :is(.slot-left, .slot-right) > .c-changes .tr { grid-template-columns: 14px minmax(0, 1fr) 38px 32px; }
 :is(.slot-left, .slot-right) > .c-changes .tr .bar { display: none; }
-/* 侧栏宽度由会话列表 / 文件栏决定，面板不以 diff 的内容宽度撑宽它 */
+/* 侧栏宽度由会话列表 / 文件栏决定，面板不以列表内容的宽度撑宽它 */
 :is(.slot-left, .slot-right) > .c-changes { contain: inline-size; }
+
+/* ---------------- 工作区搜索浮层：Go to File / Find in Files（search-pop，div 非模态） ---------------- */
+.search-pop { position: fixed; z-index: 30; top: calc(var(--titlebar) + 24px); left: 50%; transform: translateX(-50%); display: flex; flex-direction: column; gap: 6px; padding: 10px; background: var(--popover); border-radius: var(--r-lg); box-shadow: var(--shadow-modal); backdrop-filter: var(--glass-filter); }
+.search-pop input:not([type]), .search-pop select { min-width: 0; height: 32px; padding: 0 10px; font: inherit; color: var(--text); background: rgb(var(--bg-rgb)); border: 1px solid var(--border); border-radius: 8px; }
+.search-pop input:not([type]):focus, .search-pop select:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.search-pop input:disabled { opacity: 0.6; }
+.search-pop button { height: 28px; padding: 0 10px; font-weight: 700; color: var(--text); background: var(--surface); border: none; border-radius: 99px; cursor: pointer; }
+.search-pop button:hover { background: var(--surface-hover); }
+.sp-note { padding: 2px 4px; font-size: calc(12px + var(--font-adj)); color: var(--text-3); }
+.sp-list { min-height: 0; overflow-y: auto; }
+.sp-item { display: flex; align-items: baseline; gap: 10px; padding: 5px 8px; border-radius: 8px; cursor: pointer; white-space: nowrap; }
+.sp-item.sel { background: var(--accent-soft); }
+.sp-item mark, .ff-file mark { color: inherit; background: var(--warning-soft); outline: 1px solid var(--warning); border-radius: 2px; }
+
+#goto-file { width: min(640px, calc(100vw - 48px)); max-height: 60vh; }
+#gf-input { width: 100%; }
+.gf-name { font-weight: 700; }
+.gf-dir { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: calc(12px + var(--font-adj)); color: var(--text-3); direction: rtl; text-align: left; }
+.gf-dir mark { direction: ltr; }
+
+#find-files { width: min(70vw, 1100px); min-width: 520px; height: 60vh; min-height: 220px; max-height: calc(100vh - var(--titlebar) - 48px); resize: vertical; overflow: hidden; }
+.ff-row { display: flex; align-items: center; gap: 6px; }
+#ff-query { flex: 1; font-family: var(--f-mono); }
+.ff-tog { min-width: 34px; font-family: var(--f-mono); }
+.search-pop .ff-tog.on { color: var(--accent-strong); background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent); }
+.search-pop .ff-close { width: 28px; padding: 0; font-size: 16px; background: none; }
+.ff-opts { font-size: calc(12px + var(--font-adj)); }
+.ff-check { display: flex; align-items: center; gap: 4px; white-space: nowrap; cursor: pointer; }
+#ff-mask { width: 200px; font-family: var(--f-mono); }
+#ff-scope-path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--f-mono); color: var(--text-2); }
+.ff-status { display: flex; align-items: center; gap: 8px; min-height: 24px; padding: 0 4px; font-size: calc(12px + var(--font-adj)); color: var(--text-2); }
+#ff-summary.error { color: var(--danger); }
+#ff-results { flex: 1; font-family: var(--f-mono); font-size: calc(12px + var(--font-adj)); }
+.ff-file { display: flex; gap: 8px; padding: 6px 8px 2px; font-weight: 700; color: var(--text); position: sticky; top: 0; background: var(--popover); }
+.ff-file small { color: var(--text-3); font-weight: 600; }
+.ff-line { padding-left: 16px; }
+.ff-ln { min-width: 4ch; text-align: right; color: var(--text-3); flex-shrink: 0; }
+.ff-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: pre; }
