@@ -4,6 +4,44 @@
 
 ## [未发布]
 
+## [0.8.0] - 2026-12-08
+
+### ✨ 新增
+
+- **Agent 可通过 MCP 调用 Tether**
+  - 新增 `tetherd.exe mcp`，提供 `search_text`、`find_files`、`get_workspace_changes`、`get_editor_context`、`open_in_editor`、`notify_user` 六个工具
+  - 自动注册为用户级 MCP 服务，可在设置中关闭
+  - 暂只支持本地会话
+
+- **工作区全局搜索**
+  - `Ctrl+Shift+F` 搜索文件内容，可切换大小写（`Alt+C`）、整词（`Alt+W`）、正则（`Alt+X`），支持文件掩码
+  - `Ctrl+Shift+N` 或双击 `Shift` 按文件名查找，支持 `文件名:行号`
+  - 文件树右键「在此目录中查找…」「在此文件中查找…」
+  - 遵守 `.gitignore`，支持 GBK 等本地编码文件，暂只支持本地会话
+
+- **常见语言语法高亮**
+  - JS/TS、Rust、Go、Python、Java、C/C++、C#、HTML、CSS/SCSS、SQL、XML
+  - 编辑器和变更 diff 都带高亮
+
+- **编辑器 `Ctrl+G` 跳转到行**
+
+### 🔧 变更
+
+- **源码文件双击在应用内打开**
+  - 右键仍可选择用系统程序打开
+
+- **变更 diff 改为在主区域以标签页打开**
+  - 未提交的文件和提交中的文件各开一个标签，未提交的随改动自动刷新
+  - 底部变更面板只保留文件列表
+  - 文件树「查看变更」直接打开 diff 标签
+
+- **后台协议升级**
+  - 升级后需在提示条点「重启后台」，才能使用搜索和 MCP
+
+### 🐛 修复
+
+- **文件树鼠标双击有时没有反应**
+
 ## [0.7.3] - 2026-12-07
 
 ### 🔧 变更
@@ -372,7 +410,8 @@
 - 拖动侧栏会话到主窗口外，成为只含该会话的独立窗口；关闭后回到主窗口。
 - 应用图标。
 
-[未发布]: https://github.com/tongxin-77/tether/compare/v0.7.3...HEAD
+[未发布]: https://github.com/tongxin-77/tether/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/tongxin-77/tether/releases/tag/v0.8.0
 [0.7.3]: https://github.com/tongxin-77/tether/releases/tag/v0.7.3
 [0.7.2]: https://github.com/tongxin-77/tether/releases/tag/v0.7.2
 [0.7.1]: https://github.com/tongxin-77/tether/releases/tag/v0.7.1

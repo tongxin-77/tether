@@ -4098,7 +4098,7 @@ dependencies = [
 
 [[package]]
 name = "proto"
-version = "0.7.3"
+version = "0.8.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -5826,7 +5826,7 @@ dependencies = [
 
 [[package]]
 name = "tether"
-version = "0.7.3"
+version = "0.8.0"
 dependencies = [
  "arboard",
  "image",
@@ -5845,7 +5845,7 @@ dependencies = [
 
 [[package]]
 name = "tetherd"
-version = "0.7.3"
+version = "0.8.0"
 dependencies = [
  "base64 0.23.1",
  "futures-util",

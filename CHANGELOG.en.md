@@ -4,6 +4,44 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-08
+
+### ✨ Added
+
+- **Agents can use Tether through MCP**
+  - New `tetherd.exe mcp` with six tools: `search_text`, `find_files`, `get_workspace_changes`, `get_editor_context`, `open_in_editor`, `notify_user`
+  - Registered automatically as a user-level MCP server; can be turned off in Settings
+  - Local sessions only for now
+
+- **Workspace-wide search**
+  - `Ctrl+Shift+F` searches file contents, with match case (`Alt+C`), whole word (`Alt+W`), regex (`Alt+X`) and file masks
+  - `Ctrl+Shift+N` or double `Shift` finds files by name, including `name:line`
+  - File tree context menu: "Find in this folder…" and "Find in this file…"
+  - Respects `.gitignore`, handles GBK and other local encodings; local sessions only for now
+
+- **Syntax highlighting for common languages**
+  - JS/TS, Rust, Go, Python, Java, C/C++, C#, HTML, CSS/SCSS, SQL, XML
+  - Applied in the editor and in change diffs
+
+- **`Ctrl+G` in the editor jumps to a line**
+
+### 🔧 Changed
+
+- **Double-clicking a source file opens it in the app**
+  - The context menu can still open it with the system program
+
+- **Change diffs now open as tabs in the main area**
+  - Uncommitted files and files in a commit each get their own tab; uncommitted diffs refresh as files change
+  - The bottom changes panel now shows only the file list
+  - "View changes" in the file tree opens the diff tab directly
+
+- **Background protocol upgraded**
+  - After upgrading, click "Restart background" in the banner to use search and MCP
+
+### 🐛 Fixed
+
+- **Mouse double-click in the file tree sometimes did nothing**
+
 ## [0.7.3] - 2026-12-07
 
 ### 🔧 Changed
@@ -340,7 +378,8 @@ First release.
 
 - Multi-session terminal whose sessions are held by the background service `tetherd`, with notifications, Claude Code integration, SSH remote sessions, a file tree with transfers and Markdown preview, and detachable session windows.
 
-[Unreleased]: https://github.com/tongxin-77/tether/compare/v0.7.3...HEAD
+[Unreleased]: https://github.com/tongxin-77/tether/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/tongxin-77/tether/releases/tag/v0.8.0
 [0.7.3]: https://github.com/tongxin-77/tether/releases/tag/v0.7.3
 [0.7.2]: https://github.com/tongxin-77/tether/releases/tag/v0.7.2
 [0.7.1]: https://github.com/tongxin-77/tether/releases/tag/v0.7.1
