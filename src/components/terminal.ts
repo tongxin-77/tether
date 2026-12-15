@@ -10,7 +10,7 @@ import { attachClaudeComplete } from "../claude-complete";
 import { t, onLocaleChange } from "../i18n";
 import type { SessionInfo } from "../protocol";
 import { middleEllipsis, PWSH_INSTALL_CMD, relativeTime, shellKind } from "../session-utils";
-import { attachClaudeSelectAll, clipboardKey, pasteImage, pasteInto } from "../term-keys";
+import { attachClaudeSelectAll, attachOsc52, clipboardKey, pasteImage, pasteInto } from "../term-keys";
 import { TERMINAL_OPTIONS, clampTermFont, completionEnabled, debounce, modeResetSeq, needsRefresh, nextRootSeen, oscLinkTarget, promptKind, shouldFit, takeoverStale, terminalFontSize, touchRecent, wasReleased, wheelSteps, windowsPtyFor } from "../term-utils";
 import { registerTerminal, unregisterTerminal, xtermTheme } from "../themes";
 import { type Component, type Ctx, html } from "../ui/component";
@@ -258,6 +258,7 @@ export function createTerminalArea(ctx: Ctx): TerminalArea {
       (ev) => !ctx.keymap.handles(ev) && completeKey(ev) && selectAllKey(ev) && clipboardKey(term, ev, () => void pasteImage(term, infoOf(id, info), input), showCopied),
     );
     attachTableSelect(term, box);
+    attachOsc52(term, showCopied);
     // OSC 8 超链接（Claude Code 输出的链接）：xterm 默认用 confirm + window.open，在 webview 中被拦截；
     // 改为左键单击时 http(s) 交给默认浏览器、file:// 在本地会话中按路径打开。拖选结束在链接上时不打开，保证链接文字可选中复制
     term.options.linkHandler = {

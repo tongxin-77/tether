@@ -201,3 +201,16 @@ export function claudeInputRange(lines: string[]): { startRow: number; startCol:
   }
   return start && end ? { startRow: start.row, startCol: start.col, endRow: end.row, endCol: end.col } : null;
 }
+
+/** OSC 52 设置剪贴板（ESC ] 52 ; 目标 ; base64 BEL）的数据部分 → 文本；查询（?）、空数据或非法时返回 null。
+ *  Claude Code 全屏界面（tui: fullscreen）自己处理鼠标选择，复制时通过它写剪贴板 */
+export function osc52Text(data: string): string | null {
+  const i = data.indexOf(";");
+  const b64 = i < 0 ? "" : data.slice(i + 1);
+  if (!b64 || b64 === "?") return null;
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))) || null;
+  } catch {
+    return null;
+  }
+}

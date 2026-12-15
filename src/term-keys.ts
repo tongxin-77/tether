@@ -5,7 +5,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { readText, writeText } from "@tauri-apps/plugin-clipboard-manager";
 import type { ClaudeState, SessionInfo } from "./protocol";
 import { cellSelectionText, clearCellSelection } from "./table-select";
-import { claudeInputRange, pastedPath } from "./term-utils";
+import { claudeInputRange, osc52Text, pastedPath } from "./term-utils";
 
 /** 复制选区（优先表格单元格选区）到系统剪贴板，成功后 onCopied；无选区返回 false */
 export function copySelection(term: Terminal, onCopied: () => void) {
@@ -13,6 +13,15 @@ export function copySelection(term: Terminal, onCopied: () => void) {
   if (!text) return false;
   writeText(text).then(onCopied, (err) => console.error("Copy failed", err));
   return true;
+}
+
+/** 程序经 OSC 52 写剪贴板（Claude Code 全屏界面的选中复制）：写入系统剪贴板；不响应查询，避免程序读走剪贴板 */
+export function attachOsc52(term: Terminal, onCopied: () => void) {
+  term.parser.registerOscHandler(52, (data) => {
+    const text = osc52Text(data);
+    if (text) writeText(text).then(onCopied, (err) => console.error("Copy failed", err));
+    return true;
+  });
 }
 
 /** 粘贴剪贴板文本：走 term.paste，开启 bracketed paste 的程序（PSReadLine / Claude Code 等）不会把多行逐行执行。

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 // @ts-expect-error 未安装 @types/node（vitest 在 node 中运行）
 import { readFileSync } from "node:fs";
-import { claudeInputRange, oscLinkTarget, terminalFontSize, clampTermFont, parseTermFont, parseFontAdj, parseGpu, fontAdjLabel, wheelSteps, FONT_ADJ_DEFAULT, FONT_ADJ_OPTIONS, branchDir, branchLabel, clampFilesWidth, completionEnabled, debounce, formatMemory, memoryHigh, modeResetSeq, needsRefresh, nextRootSeen, pastedPath, touchRecent, promptKind, shouldFit, takeoverStale, wasReleased, windowsPtyFor } from "./term-utils";
+import { claudeInputRange, osc52Text, oscLinkTarget, terminalFontSize, clampTermFont, parseTermFont, parseFontAdj, parseGpu, fontAdjLabel, wheelSteps, FONT_ADJ_DEFAULT, FONT_ADJ_OPTIONS, branchDir, branchLabel, clampFilesWidth, completionEnabled, debounce, formatMemory, memoryHigh, modeResetSeq, needsRefresh, nextRootSeen, pastedPath, touchRecent, promptKind, shouldFit, takeoverStale, wasReleased, windowsPtyFor } from "./term-utils";
 
 describe("completionEnabled", () => {
   it("无 Claude、普通 buffer 时启用", () => {
@@ -386,5 +386,18 @@ describe("claudeInputRange", () => {
   });
   it("横线可带少量其它字符且可缩进", () => {
     expect(claudeInputRange([` ${"─".repeat(20)} plan ${"─".repeat(5)}`, "  ❯ go", ` ${rule} `])).toEqual({ startRow: 1, startCol: 4, endRow: 1, endCol: 6 });
+  });
+});
+
+describe("osc52Text", () => {
+  it("解码 base64（UTF-8）文本", () => {
+    expect(osc52Text("c;aGVsbG8=")).toBe("hello");
+    expect(osc52Text(";5L2g5aW9")).toBe("你好");
+  });
+  it("查询（?）、空数据、非法 base64、缺少分号时返回 null", () => {
+    expect(osc52Text("c;?")).toBeNull();
+    expect(osc52Text("c;")).toBeNull();
+    expect(osc52Text("c;@@@")).toBeNull();
+    expect(osc52Text("aGVsbG8=")).toBeNull();
   });
 });

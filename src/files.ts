@@ -314,9 +314,9 @@ export function createFiles(ctx: Ctx): FilesPanel {
     const t = tree(s);
     const path = row.dataset.path!;
     // 双击按第二次 click 判定：每次 click 都会 render() 重建行，第二次按下落在新节点上，浏览器不再派发 dblclick
-    if (ev.detail === 2 && !ev.ctrlKey && !ev.shiftKey) {
-      if (row.dataset.dir) enter(s, path);
-      else if (row.dataset.gone) return;
+    // 文件夹不响应双击（两次单击照常展开 / 收起），进入文件夹用 Enter 或右键菜单
+    if (ev.detail === 2 && !ev.ctrlKey && !ev.shiftKey && !row.dataset.dir) {
+      if (row.dataset.gone) return;
       else if (previewKind(path)) preview(s, path);
       else openFile(s, path);
       return;
@@ -336,7 +336,7 @@ export function createFiles(ctx: Ctx): FilesPanel {
   });
   // 复制 / 粘贴快捷键只在文件树获得焦点时生效，终端的 Ctrl+C / Ctrl+V 不受影响
   treeEl.addEventListener("keydown", (ev) => {
-    // Enter：进入选中的文件夹（同双击）
+    // Enter：进入选中的文件夹
     if (ev.key === "Enter" && !ev.ctrlKey && !ev.shiftKey && !ev.altKey && !ev.metaKey) {
       const s = deps.active();
       const dir = s && selectedDir(tree(s));
