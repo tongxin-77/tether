@@ -4,6 +4,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.8.1] - 2026-12-15
+
+### 🔧 Changed
+
+- **Double-clicking a folder in the file tree no longer enters it**
+  - Use `Enter` or the right-click "Enter folder" item instead
+
+### 🐛 Fixed
+
+- **Text selected in Claude Code's fullscreen UI can now be copied**
+  - Fixes the empty clipboard after drag-selecting with `tui: fullscreen`
+  - Programs can write the clipboard via OSC 52; clipboard read requests are ignored
+
 ## [0.8.0] - 2026-12-08
 
 ### ✨ Added
@@ -378,7 +391,8 @@ First release.
 
 - Multi-session terminal whose sessions are held by the background service `tetherd`, with notifications, Claude Code integration, SSH remote sessions, a file tree with transfers and Markdown preview, and detachable session windows.
 
-[Unreleased]: https://github.com/tongxin-77/tether/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/tongxin-77/tether/compare/v0.8.1...HEAD
+[0.8.1]: https://github.com/tongxin-77/tether/releases/tag/v0.8.1
 [0.8.0]: https://github.com/tongxin-77/tether/releases/tag/v0.8.0
 [0.7.3]: https://github.com/tongxin-77/tether/releases/tag/v0.7.3
 [0.7.2]: https://github.com/tongxin-77/tether/releases/tag/v0.7.2

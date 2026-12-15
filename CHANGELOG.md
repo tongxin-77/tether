@@ -4,6 +4,19 @@
 
 ## [未发布]
 
+## [0.8.1] - 2026-12-15
+
+### 🔧 变更
+
+- **文件树双击文件夹不再进入**
+  - 进入文件夹改用 `Enter` 或右键「进入文件夹」
+
+### 🐛 修复
+
+- **Claude Code 全屏界面中选中的文字可以复制了**
+  - `tui: fullscreen` 下拖选后剪贴板为空的问题
+  - 支持程序通过 OSC 52 写入剪贴板，不响应读取剪贴板的请求
+
 ## [0.8.0] - 2026-12-08
 
 ### ✨ 新增
@@ -410,7 +423,8 @@
 - 拖动侧栏会话到主窗口外，成为只含该会话的独立窗口；关闭后回到主窗口。
 - 应用图标。
 
-[未发布]: https://github.com/tongxin-77/tether/compare/v0.8.0...HEAD
+[未发布]: https://github.com/tongxin-77/tether/compare/v0.8.1...HEAD
+[0.8.1]: https://github.com/tongxin-77/tether/releases/tag/v0.8.1
 [0.8.0]: https://github.com/tongxin-77/tether/releases/tag/v0.8.0
 [0.7.3]: https://github.com/tongxin-77/tether/releases/tag/v0.7.3
 [0.7.2]: https://github.com/tongxin-77/tether/releases/tag/v0.7.2
