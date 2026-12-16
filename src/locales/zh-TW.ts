@@ -267,6 +267,7 @@ const zhTW: Record<string, string> = {
   "files.copyPath": "複製路徑",
   "files.newSessionHere": "在此目錄新增工作階段",
   "files.enterFolder": "進入資料夾",
+  "files.openInExplorer": "在檔案總管中開啟",
   "files.goTo": "跳轉",
   "files.badPath": "無法解析此路徑",
   "files.editPath": "按一下編輯位址，Enter 跳轉，Esc 取消",

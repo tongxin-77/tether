@@ -268,6 +268,7 @@ const zhCN = {
   "files.copyPath": "复制路径",
   "files.newSessionHere": "在此目录新建会话",
   "files.enterFolder": "进入文件夹",
+  "files.openInExplorer": "在文件资源管理器中打开",
   "files.goTo": "跳转",
   "files.badPath": "无法解析该路径",
   "files.editPath": "单击编辑地址，Enter 跳转，Esc 取消",

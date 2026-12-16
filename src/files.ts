@@ -935,6 +935,8 @@ function menuItems(s: FsSession, t: Tree, row: HTMLElement | undefined, pasteCou
   }
   return [
     [tr("files.enterFolder"), () => enter(s, path)],
+    // 本地会话：explorer.exe 打开目录即在资源管理器中显示
+    ...(isRemote(s) ? [] : [[tr("files.openInExplorer"), () => openFile(s, path)] as MenuItem]),
     null,
     ...find(path, true),
     ...view,

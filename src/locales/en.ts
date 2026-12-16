@@ -271,6 +271,7 @@ const en: Record<string, string> = {
   "files.copyPath": "Copy path",
   "files.newSessionHere": "New session here",
   "files.enterFolder": "Enter folder",
+  "files.openInExplorer": "Open in File Explorer",
   "files.goTo": "Go to path",
   "files.badPath": "Cannot resolve this path",
   "files.editPath": "Click to edit the path, Enter to go, Esc to cancel",

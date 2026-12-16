@@ -267,6 +267,7 @@ const ja: Record<string, string> = {
   "files.copyPath": "パスのコピー",
   "files.newSessionHere": "このフォルダーで新しいセッション",
   "files.enterFolder": "フォルダーを開く",
+  "files.openInExplorer": "エクスプローラーで開く",
   "files.goTo": "移動",
   "files.badPath": "パスを解決できません",
   "files.editPath": "クリックでパスを編集、Enter で移動、Esc でキャンセル",
