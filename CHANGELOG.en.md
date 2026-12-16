@@ -4,11 +4,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.8.2] - 2026-12-16
+
 ### ✨ Added
 
 - **Open a new session from the command line**
   - `tether.exe --new --cwd <dir> [--name <title>] [--resume <claude-session-id>] [-- <command> <args...>]`, for other programs to open a session in Tether
   - Forwarded to the running window, or starts Tether first; the window comes to the front and the new session is focused
+
+- **Folders in the file tree can be opened in File Explorer**
+  - Right-click a folder and choose "Open in File Explorer"; local sessions only
 
 ## [0.8.1] - 2026-12-15
 
@@ -397,7 +402,8 @@ First release.
 
 - Multi-session terminal whose sessions are held by the background service `tetherd`, with notifications, Claude Code integration, SSH remote sessions, a file tree with transfers and Markdown preview, and detachable session windows.
 
-[Unreleased]: https://github.com/tongxin-77/tether/compare/v0.8.1...HEAD
+[Unreleased]: https://github.com/tongxin-77/tether/compare/v0.8.2...HEAD
+[0.8.2]: https://github.com/tongxin-77/tether/releases/tag/v0.8.2
 [0.8.1]: https://github.com/tongxin-77/tether/releases/tag/v0.8.1
 [0.8.0]: https://github.com/tongxin-77/tether/releases/tag/v0.8.0
 [0.7.3]: https://github.com/tongxin-77/tether/releases/tag/v0.7.3

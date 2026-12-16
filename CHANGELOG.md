@@ -4,11 +4,16 @@
 
 ## [未发布]
 
+## [0.8.2] - 2026-12-16
+
 ### ✨ 新增
 
 - **命令行新建会话**
   - `tether.exe --new --cwd <目录> [--name <会话名>] [--resume <Claude 对话 id>] [-- <命令> <参数...>]`，供其它程序在 Tether 中打开新会话
   - Tether 已运行时转给已有窗口，未运行时启动后新建；窗口前置并切到新会话
+
+- **文件树中的文件夹可在文件资源管理器中打开**
+  - 右键文件夹选「在文件资源管理器中打开」，仅本地会话
 
 ## [0.8.1] - 2026-12-15
 
@@ -429,7 +434,8 @@
 - 拖动侧栏会话到主窗口外，成为只含该会话的独立窗口；关闭后回到主窗口。
 - 应用图标。
 
-[未发布]: https://github.com/tongxin-77/tether/compare/v0.8.1...HEAD
+[未发布]: https://github.com/tongxin-77/tether/compare/v0.8.2...HEAD
+[0.8.2]: https://github.com/tongxin-77/tether/releases/tag/v0.8.2
 [0.8.1]: https://github.com/tongxin-77/tether/releases/tag/v0.8.1
 [0.8.0]: https://github.com/tongxin-77/tether/releases/tag/v0.8.0
 [0.7.3]: https://github.com/tongxin-77/tether/releases/tag/v0.7.3
