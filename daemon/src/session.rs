@@ -332,13 +332,19 @@ pub fn dispatch(state: &Shared, conn: u64, msg: ClientMsg) -> bool {
                 None => st.send(&ServerMsg::Error { message: tr!("common.host_not_found", host = host_id) }),
             }
         }
-        ClientMsg::Create { target: Target::Local { cwd }, cols, rows, command, resume } => {
+        ClientMsg::Create { target: Target::Local { cwd }, cols, rows, command, resume, name } => {
             // 启动 PTY 较慢，不持锁
             drop(guard);
             let result = create_local(state, command, cwd, cols, rows, resume);
-            let st = state.lock().unwrap();
+            let mut st = state.lock().unwrap();
             match result {
                 Ok(id) => {
+                    // 指定了名字（`tether.exe --new --name`）：同手动改名，不被 Claude 对话标题覆盖
+                    if let (Some(name), Some(s)) = (name, st.sessions.get_mut(&id)) {
+                        s.info.name = name;
+                        s.info.name_custom = true;
+                        st.save_sessions();
+                    }
                     st.push_sessions();
                     st.send(&ServerMsg::Activate { id });
                 }
@@ -2209,6 +2215,28 @@ mod tests {
         assert_eq!(st.sessions[&id].info.claude_title.as_deref(), Some("新标题"));
         update_title(&mut st, id, "a", None, true);
         assert_eq!(st.sessions[&id].info.claude_title, None);
+    }
+
+    /// 新建时带 name（`tether.exe --new --name`）：按手动改名处理，随后推送列表并 Activate
+    #[test]
+    fn create_with_name() {
+        let shared: Shared = Arc::new(Mutex::new(State::default()));
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        {
+            let mut st = shared.lock().unwrap();
+            st.gui = Some(Gui::new(1, tx));
+            st.config.shell = "cmd.exe".into();
+        }
+        let cwd = std::env::temp_dir().display().to_string();
+        let msg = ClientMsg::Create { target: Target::Local { cwd }, cols: 80, rows: 24, command: None, resume: None, name: Some("备忘 1".into()) };
+        assert!(dispatch(&shared, 1, msg));
+        let v: serde_json::Value = serde_json::from_str(&rx.try_recv().unwrap()).unwrap();
+        assert_eq!((&v["sessions"][0]["name"], &v["sessions"][0]["nameCustom"]), (&"备忘 1".into(), &true.into()));
+        let id = v["sessions"][0]["id"].as_u64().unwrap() as u32;
+        let v: serde_json::Value = serde_json::from_str(&rx.try_recv().unwrap()).unwrap();
+        assert_eq!((&v["type"], &v["id"]), (&"activate".into(), &id.into()));
+        let removed = remove(&mut shared.lock().unwrap(), id);
+        removed.unwrap().close();
     }
 
     /// 终端自动应答（焦点、鼠标、CPR、DA、DECRQM、OSC 颜色、DCS）不算作答；夹带真实按键时照常算

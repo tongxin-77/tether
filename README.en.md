@@ -62,6 +62,15 @@ Download `tether_<version>_x64-setup.exe` from [Releases](https://github.com/ton
 | **＋ New session** | Pick a local folder, or click a host to open an SSH session directly |
 | <kbd>Ctrl</kbd>+<kbd>C</kbd> / <kbd>Ctrl</kbd>+<kbd>V</kbd> in the file tree | Copies files across sessions / hosts; you can also paste files copied in File Explorer |
 
+Other programs can open a new session in Tether from the command line (Tether is started if it is not running):
+
+```powershell
+tether.exe --new --cwd "D:\My Project" --name Memo -- claude --session-id <uuid> "prompt"
+tether.exe --new --cwd "D:\My Project" --resume <claude-session-id>
+```
+
+See [命令行新建会话 (command-line new session)](docs/usage.md#命令行新建会话).
+
 See the **[User guide](docs/usage.md)** for full details.
 
 ## 🛠️ Building from source

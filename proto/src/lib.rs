@@ -505,7 +505,8 @@ pub struct GpuStats {
 pub enum ClientMsg {
     List,
     /// command 仅对本地会话有效：指定时代替配置的 shell 运行该命令行（如安装 PowerShell 7 的 winget 命令）；
-    /// resume 仅对本地会话有效：在 shell 中恢复该 Claude 对话
+    /// resume 仅对本地会话有效：在 shell 中恢复该 Claude 对话；
+    /// name 仅对本地会话有效：新建后即按手动改名处理（`tether.exe --new --name`）
     Create {
         target: Target,
         cols: u16,
@@ -514,6 +515,8 @@ pub enum ClientMsg {
         command: Option<String>,
         #[serde(default)]
         resume: Option<ClaudeResume>,
+        #[serde(default)]
+        name: Option<String>,
     },
     /// daemon 回 snapshot，之后持续推送该会话 output；重复 attach 只重发 snapshot。
     /// history 为 true 时 snapshot 前拼上推出屏幕的历史（hub 接管结束后 GUI 清空终端重取）
@@ -927,7 +930,9 @@ mod tests {
         assert_eq!((r.id.as_str(), r.permission_mode.as_deref(), r.bypass), ("a1", Some("plan"), true));
         // 不带 resume / 权限字段时为空
         let msg: super::ClientMsg = serde_json::from_str(r#"{"type":"create","target":{"kind":"local","cwd":""},"cols":80,"rows":24}"#).unwrap();
-        assert!(matches!(msg, super::ClientMsg::Create { resume: None, .. }));
+        assert!(matches!(msg, super::ClientMsg::Create { resume: None, name: None, .. }));
+        let msg: super::ClientMsg = serde_json::from_str(r#"{"type":"create","target":{"kind":"local","cwd":""},"cols":80,"rows":24,"name":"备忘 1"}"#).unwrap();
+        assert!(matches!(msg, super::ClientMsg::Create { name: Some(n), .. } if n == "备忘 1"));
         let r: super::ClaudeResume = serde_json::from_str(r#"{"id":"a1"}"#).unwrap();
         assert_eq!((r.permission_mode, r.bypass), (None, false));
     }

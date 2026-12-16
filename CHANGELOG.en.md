@@ -4,6 +4,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### ✨ Added
+
+- **Open a new session from the command line**
+  - `tether.exe --new --cwd <dir> [--name <title>] [--resume <claude-session-id>] [-- <command> <args...>]`, for other programs to open a session in Tether
+  - Forwarded to the running window, or starts Tether first; the window comes to the front and the new session is focused
+
 ## [0.8.1] - 2026-12-15
 
 ### 🔧 Changed

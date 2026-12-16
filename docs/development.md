@@ -30,7 +30,7 @@ pnpm tauri dev                # 启动 GUI，连不上时自动拉起 target/deb
 
 **dev 与安装版隔离**：debug 构建（`cfg!(debug_assertions)`，由 `proto::pipe_name()` / `proto::data_dir_name()` 统一判断）使用管道 `\\.\pipe\tetherd-dev-<用户名>`、配置与最近关闭 `%APPDATA%\tether-dev\`、日志 `%LOCALAPPDATA%\tether-dev\daemon.log`。GUI 在 debug 下运行时把 Tauri identifier 改为 `com.tether.app.dev`、窗口标题改为 “Tether (dev)”（`src-tauri/src/lib.rs`，`cargo build` 与 `pnpm tauri dev` 一致），因此应用数据目录 `%APPDATA%\com.tether.app.dev`、WebView2 数据 / localStorage `%LOCALAPPDATA%\com.tether.app.dev` 与单实例键均与安装版分开，两者可同时运行。通知 AUMID 只读沿用安装版注册；dev 下不要执行 `tetherd --install`（会把登录自启改指向 debug 版）。
 
-**单实例**：GUI 用 `tauri-plugin-single-instance` 保证只有一个进程；再次启动 `tether.exe` 会立即退出，已有主窗口还原并前置，若带 `--session <id>`（点击通知拉起）则切到该会话（会话已拖出为独立窗口时前置该窗口）。
+**单实例**：GUI 用 `tauri-plugin-single-instance` 保证只有一个进程；再次启动 `tether.exe` 会立即退出，已有主窗口还原并前置，若带 `--session <id>`（点击通知拉起）则切到该会话（会话已拖出为独立窗口时前置该窗口）；若带 `--new`（见[使用说明 · 命令行新建会话](usage.md#命令行新建会话)）则把请求转给主窗口，由前端经已有连接发 `Create`（第三方程序不能直连 daemon 管道，否则会挤掉 GUI 的连接）。参数在启动进程中先校验（`new_session_arg`），有误时报到 stderr 并以退出码 2 结束，不转交；冷启动的请求由前端连接后经 `startup_new` 取走一次。
 
 打包：`pnpm tauri build` 一条命令产出 NSIS 安装包 `target/release/bundle/nsis/tether_<版本>_x64-setup.exe`。`package.json` 的 `tauri` 脚本经 `scripts/tauri.mjs` 包装：build 时先 `cargo build --release -p tetherd` 并复制为 `src-tauri/binaries/tetherd-x86_64-pc-windows-msvc.exe`，再以 sidecar（`bundle.externalBin`，仅 build 时通过 `--config` 注入，dev 不受影响）打包，安装后与 `tether.exe` 同目录、名为 `tetherd.exe`。安装包默认按当前用户安装到 `%LOCALAPPDATA%\tether`，钩子（`src-tauri/windows/hooks.nsh`）在安装 / 升级前只结束 `tether.exe`，把运行中的 `tetherd.exe` 改名为 `tetherd.old.exe`（被占用时加时间后缀）让出文件名，旧 daemon 继续持有会话，新 daemon 启动时清理这些旧文件；改名失败才结束 daemon。安装后执行 `tetherd --install`；卸载前结束两者并执行 `tetherd --uninstall`。
 

@@ -62,6 +62,15 @@
 | **＋ 新建会话** | 选择本地目录，或点主机直接建立 SSH 会话 |
 | 文件树中 <kbd>Ctrl</kbd>+<kbd>C</kbd> / <kbd>Ctrl</kbd>+<kbd>V</kbd> | 跨会话 / 跨主机复制文件，也可粘贴资源管理器中复制的文件 |
 
+其它程序可用命令行在 Tether 中新建会话（Tether 未运行时会启动）：
+
+```powershell
+tether.exe --new --cwd "D:\项目 A" --name 备忘 -- claude --session-id <uuid> "提示词"
+tether.exe --new --cwd "D:\项目 A" --resume <Claude 对话 id>
+```
+
+见 [命令行新建会话](docs/usage.md#命令行新建会话)。
+
 完整说明见 **[使用说明](docs/usage.md)**。
 
 ## 🛠️ 从源码构建

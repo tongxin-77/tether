@@ -67,6 +67,13 @@ export async function openClaudeHistory(cwd: string | undefined) {
   load(cwd);
 }
 
+/** 按该目录的历史记录补上对话的权限模式（`tether.exe --new --resume`）；找不到或读取失败时用默认权限 */
+export async function resumeOf(cwd: string, id: string): Promise<ClaudeResume> {
+  const list = await invoke<Conversation[]>("claude_history", { dir: cwd }).catch(() => []);
+  const c = list.find((x) => x.id === id);
+  return { id, permissionMode: c?.permissionMode ?? null, bypass: c?.bypass ?? false };
+}
+
 async function load(cwd: string) {
   dir = cwd;
   const my = ++seq;

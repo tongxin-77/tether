@@ -15,7 +15,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { createApp, readPrefs } from "./app";
 import { createChangesRefresher } from "./changes-refresher";
 import { setCustomCompletions } from "./claude-complete";
-import { initClaudeHistory } from "./claude-history";
+import { type ClaudeResume, initClaudeHistory, resumeOf } from "./claude-history";
 import { createFiles } from "./files";
 import { createHistoryPanel } from "./git-panel";
 import { createGitSource } from "./git-source";
@@ -120,8 +120,11 @@ applyLayout(
 // overlay 中的静态对话框（恢复 Claude 对话、更新、交互提示）
 applyDom();
 
+/** 已打开该 Claude 对话（未退出）的会话 id */
+const openedIn = (cid: string) => store.get().sessions.find((s) => s.claudeSession === cid && s.status !== "exited")?.id;
+
 initClaudeHistory({
-  openedIn: (cid) => store.get().sessions.find((s) => s.claudeSession === cid && s.status !== "exited")?.id,
+  openedIn,
   activate: app.actions.activate,
   resume: (cwd, r) => app.actions.createAt({ kind: "local", cwd }, undefined, r),
   relativeTime,
@@ -202,6 +205,8 @@ async function init() {
     return requestState();
   }
   await listen("daemon-closed", onDaemonClosed);
+  // Tether 已在运行时再次执行 `tether.exe --new ...`：经单实例转来
+  await listen<NewSession>("new-session", ({ payload }) => void openNew(payload));
   try {
     beforeConnect();
     app.setPendingActivate((await invoke<number | null>("connect")) ?? undefined);
@@ -211,7 +216,36 @@ async function init() {
   }
   afterConnect();
   requestState();
+  // 冷启动带 `--new ...`
+  const startup = await invoke<NewSession | null>("startup_new");
+  if (startup) void openNew(startup);
   initUpdater(app.sessionCount, terminal.syncBannerSpace);
+}
+
+/** 与 src-tauri NewSession 一致：外部程序 `tether.exe --new --cwd <dir> [--name] [--resume | -- <command>]` 的新建请求 */
+interface NewSession {
+  cwd: string;
+  name: string | null;
+  resume: string | null;
+  command: string | null;
+}
+
+/** 外部程序的新建请求：经主窗口的连接新建本地会话，daemon 回 Activate 时前置窗口并切到新会话。
+ *  --resume 与「恢复 Claude 对话」弹窗一致：该对话已在会话中打开则直接切过去，否则按历史记录带上原权限模式 */
+async function openNew(r: NewSession) {
+  let resume: ClaudeResume | undefined;
+  if (r.resume) {
+    // 冷启动时会话列表可能还没到：等到后再判断该对话是否已打开
+    if (!store.get().sessionsLoaded) {
+      await new Promise<void>((ok) => {
+        const off = store.select((s) => s.sessionsLoaded, (v) => v && (off(), ok()));
+      });
+    }
+    const opened = openedIn(r.resume);
+    if (opened !== undefined) return app.focusSession(opened);
+    resume = await resumeOf(r.cwd, r.resume);
+  }
+  app.actions.createAt({ kind: "local", cwd: r.cwd }, r.command ?? undefined, resume, r.name ?? undefined);
 }
 
 /** 独立窗口已上报过编辑器上下文 */

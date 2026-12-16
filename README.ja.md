@@ -62,6 +62,15 @@
 | **＋ 新しいセッション** | ローカルのフォルダーを選択するか、ホストをクリックして SSH セッションを直接作成 |
 | ファイルツリーで <kbd>Ctrl</kbd>+<kbd>C</kbd> / <kbd>Ctrl</kbd>+<kbd>V</kbd> | セッション間 / ホスト間でファイルをコピー。エクスプローラーでコピーしたファイルも貼り付け可能 |
 
+他のプログラムからコマンド ラインで Tether に新しいセッションを開けます（Tether が起動していなければ起動します）：
+
+```powershell
+tether.exe --new --cwd "D:\プロジェクト A" --name メモ -- claude --session-id <uuid> "プロンプト"
+tether.exe --new --cwd "D:\プロジェクト A" --resume <Claude セッション ID>
+```
+
+詳しくは [命令行新建会话](docs/usage.md#命令行新建会话) を参照してください。
+
 詳しくは **[使い方](docs/usage.md)** を参照してください。
 
 ## 🛠️ ソースからのビルド

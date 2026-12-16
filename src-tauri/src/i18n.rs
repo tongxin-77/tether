@@ -67,6 +67,12 @@ static TABLE: &[Entry] = &[
     ("git.bad_hash", ["无效的提交哈希：{hash}", "Invalid commit hash: {hash}", "無效的提交雜湊：{hash}", "無効なコミット ハッシュ：{hash}"]),
     ("claude.no_home", ["未找到用户目录", "User profile folder not found", "找不到使用者目錄", "ユーザー フォルダーが見つかりません"]),
     ("image.too_large", ["图片超过 {mb} MB", "Image is larger than {mb} MB", "圖片超過 {mb} MB", "画像が {mb} MB を超えています"]),
+    ("cli.missing_value", ["{flag} 缺少参数值", "{flag} requires a value", "{flag} 缺少參數值", "{flag} に値が必要です"]),
+    ("cli.missing_cwd", ["--new 需要 --cwd <目录>", "--new requires --cwd <dir>", "--new 需要 --cwd <目錄>", "--new には --cwd <ディレクトリ> が必要です"]),
+    ("cli.bad_cwd", ["--cwd 不是已存在的目录：{dir}", "--cwd is not an existing directory: {dir}", "--cwd 不是已存在的目錄：{dir}", "--cwd が既存のディレクトリではありません：{dir}"]),
+    ("cli.bad_resume", ["无效的 Claude 对话 id：{id}", "Invalid Claude session id: {id}", "無效的 Claude 對話 id：{id}", "無効な Claude セッション ID：{id}"]),
+    ("cli.resume_and_command", ["--resume 与 -- 命令不能同时使用", "--resume cannot be combined with a -- command", "--resume 與 -- 命令不能同時使用", "--resume と -- コマンドは同時に指定できません"]),
+    ("cli.quote_in_command", ["命令参数不能包含双引号：{arg}", "Command arguments cannot contain double quotes: {arg}", "命令參數不能包含雙引號：{arg}", "コマンド引数に二重引用符は使えません：{arg}"]),
     ("image.incomplete", ["剪贴板图片数据不完整", "Clipboard image data is incomplete", "剪貼簿圖片資料不完整", "クリップボードの画像データが不完全です"]),
 ];
 

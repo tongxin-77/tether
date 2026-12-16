@@ -3,6 +3,7 @@
 use std::{
     io::ErrorKind,
     os::windows::{io::AsRawHandle, process::CommandExt},
+    path::Path,
     process::Command,
     sync::Mutex,
     time::Duration,
@@ -78,6 +79,70 @@ fn session_arg(args: &[String]) -> Option<u32> {
     args.get(i + 1)?.parse().ok()
 }
 
+/// 外部程序（如 workMemo）新建会话的请求：
+/// `tether.exe --new --cwd <dir> [--name <title>] [--resume <claude-session-id>] [-- <command> <args...>]`。
+/// 第三方不能直连 daemon 管道（会挤掉 GUI 的连接），所以经单实例转给 GUI，由前端照常发 Create
+#[derive(Debug, PartialEq, Eq)]
+struct NewSession {
+    cwd: String,
+    name: Option<String>,
+    /// 恢复的 Claude 对话 id（前端按历史记录补上权限模式）
+    resume: Option<String>,
+    /// `--` 之后的参数拼成的命令行；与 resume 都没有时用配置的 shell
+    command: Option<String>,
+}
+
+impl NewSession {
+    fn to_json(&self) -> serde_json::Value {
+        serde_json::json!({ "cwd": self.cwd, "name": self.name, "resume": self.resume, "command": self.command })
+    }
+}
+
+/// 冷启动带 `--new` 时的请求，前端连接后取走一次（断线重连不重复新建）
+struct StartupNew(Mutex<Option<NewSession>>);
+
+/// 解析 `--new`：args 含 argv[0]，base 为调用方的当前目录（相对的 --cwd 据此解析）。没有 `--new` 时为 Ok(None)
+fn new_session_arg(args: &[String], base: &Path) -> Result<Option<NewSession>, String> {
+    // `--` 之后全是命令，不当作选项
+    let (opts, cmd) = match args.iter().position(|a| a == "--") {
+        Some(i) => (&args[..i], &args[i + 1..]),
+        None => (args, &[][..]),
+    };
+    if !opts.iter().any(|a| a == "--new") {
+        return Ok(None);
+    }
+    let value = |flag: &str| match opts.iter().position(|a| a == flag) {
+        None => Ok(None),
+        Some(i) => opts.get(i + 1).filter(|v| !v.starts_with("--")).map(Some).ok_or_else(|| tr!("cli.missing_value", flag = flag)),
+    };
+    let cwd = value("--cwd")?.ok_or_else(|| tr!("cli.missing_cwd"))?;
+    let dir = base.join(cwd);
+    if !dir.is_dir() {
+        return Err(tr!("cli.bad_cwd", dir = cwd));
+    }
+    let name = value("--name")?.map(|n| n.trim()).filter(|n| !n.is_empty()).map(String::from);
+    let resume = value("--resume")?.cloned();
+    // 与 daemon 拼 `claude --resume <id>` 的校验一致，不合法的 id 在这里就报错
+    if let Some(id) = resume.as_ref().filter(|id| id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')) {
+        return Err(tr!("cli.bad_resume", id = id));
+    }
+    let command = if cmd.is_empty() { None } else { Some(join_command(cmd)?) };
+    if resume.is_some() && command.is_some() {
+        return Err(tr!("cli.resume_and_command"));
+    }
+    Ok(Some(NewSession { cwd: dir.display().to_string(), name, resume, command }))
+}
+
+/// 把命令参数拼成命令行，daemon 按空白拆分、双引号包裹还原（config::split_command，不支持引号转义）：
+/// 空参数与含空白的参数加双引号，含双引号的参数无法表示，报错
+fn join_command(argv: &[String]) -> Result<String, String> {
+    if let Some(a) = argv.iter().find(|a| a.contains('"')) {
+        return Err(tr!("cli.quote_in_command", arg = a));
+    }
+    let quote = |a: &String| if a.is_empty() || a.contains(char::is_whitespace) { format!("\"{a}\"") } else { a.clone() };
+    Ok(argv.iter().map(quote).collect::<Vec<_>>().join(" "))
+}
+
 /// 前端注册好事件监听后调用：建立连接，daemon 消息以 `daemon` 事件转给前端，断开时发 `daemon-closed`
 /// 连接后首条消息为 Hello（GUI 版本与协议版本），daemon 回 Hello；旧版 daemon 不回复，由前端超时判定
 #[tauri::command]
@@ -111,6 +176,12 @@ async fn connect(app: AppHandle, pipe: State<'_, Pipe>, daemon_pid: State<'_, Da
         let _ = app.emit("daemon-closed", ());
     });
     Ok(startup_session())
+}
+
+/// 冷启动的 `--new` 请求（只取一次）；前端在连接并取得状态后调用
+#[tauri::command]
+fn startup_new(state: State<'_, StartupNew>) -> Option<serde_json::Value> {
+    state.0.lock().unwrap().take().map(|r| r.to_json())
 }
 
 #[tauri::command]
@@ -424,6 +495,15 @@ pub fn run() {
     // 关闭窗口即退出 GUI 进程，会话由 daemon 继续持有
     // debug 构建改用独立 identifier：应用数据目录、WebView2 数据（localStorage）、单实例键均与安装版隔离
     i18n::init();
+    // `--new` 参数有误：报到 stderr 并以非零退出码结束，不启动（Tether 已在运行时也一样，不转交）
+    let cwd = std::env::current_dir().unwrap_or_default();
+    let new_req = match new_session_arg(&std::env::args().collect::<Vec<_>>(), &cwd) {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("tether: {e}");
+            std::process::exit(2);
+        }
+    };
     let mut context = tauri::generate_context!();
     if cfg!(debug_assertions) {
         let config = context.config_mut();
@@ -433,15 +513,27 @@ pub fn run() {
         }
     }
     tauri::Builder::default()
-        // 单实例须最先注册：第二个 tether.exe 直接退出，已有窗口前置；带 `--session` 时转交切换会话
-        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+        // 单实例须最先注册：第二个 tether.exe 直接退出，已有窗口前置；带 `--session` 时转交切换会话，带 `--new` 时转交新建会话
+        .plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
             // 复用 daemon 的 Activate 处理：由会话所在窗口（主窗口或拖出的独立窗口）自行前置
             if let Some(id) = session_arg(&args) {
                 let _ = app.emit("daemon", ServerMsg::Activate { id });
-            } else if let Some(win) = app.get_webview_window("main") {
+                return;
+            }
+            if let Some(win) = app.get_webview_window("main") {
                 let _ = win.unminimize();
                 let _ = win.show();
                 let _ = win.set_focus();
+            }
+            // 主窗口经已有连接新建，daemon 回 Activate 时切到新会话；出错（启动进程已校验过，极少见）复用 daemon 的 Error 提示
+            match new_session_arg(&args, Path::new(&cwd)) {
+                Ok(Some(r)) => {
+                    let _ = app.emit("new-session", r.to_json());
+                }
+                Err(message) => {
+                    let _ = app.emit("daemon", ServerMsg::Error { message });
+                }
+                Ok(None) => {}
             }
         }))
         .plugin(tauri_plugin_dialog::init())
@@ -450,6 +542,7 @@ pub fn run() {
         .plugin(tauri_plugin_process::init())
         .manage(Pipe::default())
         .manage(DaemonPid::default())
+        .manage(StartupNew(Mutex::new(new_req)))
         .setup(|app| {
             remove_legacy_backgrounds(app.handle());
             Ok(())
@@ -460,7 +553,7 @@ pub fn run() {
                 win.app_handle().exit(0);
             }
         })
-        .invoke_handler(tauri::generate_handler![connect, send, kill_daemon, is_debug, clipboard_seq, clipboard_files, clipboard_image_file, windows_build, git_branch, git_head, git_refs, git_switch, git_log, git_show, git_changes, git_file_diff, claude_history])
+        .invoke_handler(tauri::generate_handler![connect, startup_new, send, kill_daemon, is_debug, clipboard_seq, clipboard_files, clipboard_image_file, windows_build, git_branch, git_head, git_refs, git_switch, git_log, git_show, git_changes, git_file_diff, claude_history])
         .run(context)
         .expect("error while running tauri application");
 }
@@ -485,6 +578,92 @@ mod tests {
         let png = super::clipboard_png().unwrap().expect("剪贴板中没有图片");
         let img = image::load_from_memory_with_format(&png, image::ImageFormat::Png).unwrap();
         println!("{}x{} {} 字节 {:?}", img.width(), img.height(), png.len(), t.elapsed());
+    }
+
+    fn argv(a: &[&str]) -> Vec<String> {
+        std::iter::once("tether.exe").chain(a.iter().copied()).map(String::from).collect()
+    }
+
+    /// 含空格与中文的临时目录（各测试用不同的名字，可并行）
+    fn cli_dir(tag: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("tether cli 测试 {tag} {}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn session_arg_still_works() {
+        assert_eq!(super::session_arg(&argv(&["--session", "7"])), Some(7));
+        assert_eq!(super::session_arg(&argv(&["--session", "x"])), None);
+        assert_eq!(super::new_session_arg(&argv(&["--session", "7"]), std::path::Path::new("C:\\")), Ok(None));
+        assert_eq!(super::new_session_arg(&argv(&[]), std::path::Path::new("C:\\")), Ok(None));
+    }
+
+    #[test]
+    fn parses_new_session() {
+        use super::{NewSession, new_session_arg};
+        let dir = cli_dir("new");
+        let d = dir.to_str().unwrap();
+        let base = std::path::Path::new("C:\\");
+        // 只有 --cwd：默认 shell
+        assert_eq!(new_session_arg(&argv(&["--new", "--cwd", d]), base), Ok(Some(NewSession { cwd: d.into(), name: None, resume: None, command: None })));
+        // --name（去掉首尾空白，空名字当作没给）与 --resume，选项顺序任意
+        let r = new_session_arg(&argv(&["--resume", "0b1c-22ab", "--name", " 备忘 标题 ", "--cwd", d, "--new"]), base).unwrap().unwrap();
+        assert_eq!((r.name.as_deref(), r.resume.as_deref(), r.command), (Some("备忘 标题"), Some("0b1c-22ab"), None));
+        assert_eq!(new_session_arg(&argv(&["--new", "--cwd", d, "--name", " "]), base).unwrap().unwrap().name, None);
+        // 只有 `--`：默认 shell
+        assert_eq!(new_session_arg(&argv(&["--new", "--cwd", d, "--"]), base).unwrap().unwrap().command, None);
+        // 相对路径按调用方的当前目录解析
+        let parent = dir.parent().unwrap();
+        let rel = dir.file_name().unwrap().to_str().unwrap();
+        assert_eq!(new_session_arg(&argv(&["--new", "--cwd", rel]), parent).unwrap().unwrap().cwd, d);
+    }
+
+    #[test]
+    fn parses_new_session_command() {
+        use super::new_session_arg;
+        let dir = cli_dir("cmd");
+        let d = dir.to_str().unwrap();
+        let base = std::path::Path::new("C:\\");
+        let cmd = |rest: &[&str]| {
+            let mut a = vec!["--new", "--cwd", d, "--"];
+            a.extend_from_slice(rest);
+            new_session_arg(&argv(&a), base).map(|r| r.unwrap().command)
+        };
+        // 含空白 / 中文 / 空参数时加双引号，daemon 按 split_command 还原
+        assert_eq!(
+            cmd(&["claude", "--session-id", "6f1e-ab", "-n", "备忘 标题", "整理 今天的笔记", ""]),
+            Ok(Some(r#"claude --session-id 6f1e-ab -n "备忘 标题" "整理 今天的笔记" """#.into()))
+        );
+        // `--` 之后的 --name / --resume 属于命令，不当作 Tether 的选项
+        let r = new_session_arg(&argv(&["--new", "--cwd", d, "--", "pwsh", "--name", "x", "--resume", "y"]), base).unwrap().unwrap();
+        assert_eq!((r.name, r.resume, r.command.as_deref()), (None, None, Some("pwsh --name x --resume y")));
+        // 含双引号的参数无法表示
+        assert!(cmd(&["claude", "说 \"你好\""]).is_err());
+    }
+
+    #[test]
+    fn rejects_invalid_new_session() {
+        use super::new_session_arg;
+        let dir = cli_dir("bad");
+        let d = dir.to_str().unwrap();
+        let file = dir.join("文件.txt");
+        std::fs::write(&file, "").unwrap();
+        let base = std::path::Path::new("C:\\");
+        let err = |a: &[&str]| new_session_arg(&argv(a), base).unwrap_err();
+        // 缺少 --cwd / --cwd 没有值
+        assert!(err(&["--new"]).contains("--cwd"));
+        assert!(err(&["--new", "--cwd"]).contains("--cwd"));
+        assert!(err(&["--new", "--cwd", "--name", "x"]).contains("--cwd"));
+        // 目录不存在 / 是文件
+        let missing = dir.join("不存在");
+        assert!(err(&["--new", "--cwd", missing.to_str().unwrap()]).contains("不存在"));
+        assert!(err(&["--new", "--cwd", file.to_str().unwrap()]).contains("文件.txt"));
+        // --name / --resume 缺值、不安全的 resume id、resume 与命令同时给
+        assert!(err(&["--new", "--cwd", d, "--name"]).contains("--name"));
+        assert!(err(&["--new", "--cwd", d, "--resume"]).contains("--resume"));
+        assert!(err(&["--new", "--cwd", d, "--resume", "a1; rm -rf /"]).contains("a1; rm -rf /"));
+        assert!(new_session_arg(&argv(&["--new", "--cwd", d, "--resume", "a1", "--", "claude"]), base).is_err());
     }
 
     #[test]

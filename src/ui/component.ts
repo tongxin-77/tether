@@ -24,8 +24,8 @@ export interface Actions {
   focusTerminal(fit?: boolean): void;
   /** 聚焦主区域的当前标签：文档 / diff 标签在前台时给它，否则给终端 */
   focusMain(): void;
-  /** command / resume 仅本地会话有效 */
-  createAt(target: Target, command?: string, resume?: ClaudeResume): void;
+  /** command / resume / name 仅本地会话有效 */
+  createAt(target: Target, command?: string, resume?: ClaudeResume, name?: string): void;
   /** 先选目录再新建本地会话 */
   createLocal(): void;
   /** 把会话拖成独立窗口（屏幕坐标） */

@@ -62,6 +62,15 @@
 | **＋ 新增工作階段** | 選擇本機目錄，或點選主機直接建立 SSH 工作階段 |
 | 檔案樹中 <kbd>Ctrl</kbd>+<kbd>C</kbd> / <kbd>Ctrl</kbd>+<kbd>V</kbd> | 跨工作階段 / 跨主機複製檔案，也可貼上在檔案總管中複製的檔案 |
 
+其他程式可用命令列在 Tether 中新增工作階段（Tether 未執行時會啟動）：
+
+```powershell
+tether.exe --new --cwd "D:\專案 A" --name 備忘 -- claude --session-id <uuid> "提示詞"
+tether.exe --new --cwd "D:\專案 A" --resume <Claude 對話 id>
+```
+
+詳見 [命令行新建会话](docs/usage.md#命令行新建会话)。
+
 完整說明請見 **[使用說明](docs/usage.md)**。
 
 ## 🛠️ 從原始碼建置

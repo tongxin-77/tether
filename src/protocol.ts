@@ -142,7 +142,7 @@ export interface Appearance {
 
 export type ClientMsg =
   | { type: "list" }
-  | { type: "create"; target: Target; cols: number; rows: number; command?: string; resume?: ClaudeResume }
+  | { type: "create"; target: Target; cols: number; rows: number; command?: string; resume?: ClaudeResume; name?: string }
   | { type: "attach"; id: number; history?: boolean }
   | { type: "close"; id: number }
   | { type: "input"; id: number; data: string }

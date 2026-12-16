@@ -235,10 +235,10 @@ export function createApp(store: Store<AppState>, send: (msg: ClientMsg) => void
     focusMain: () => {
       if (!parts.preview.focusDoc()) parts.terminal.focus();
     },
-    createAt(target, command, resume) {
+    createAt(target, command, resume, name) {
       // 初始尺寸取当前终端，attach 时会按实际 fit 结果再 resize
       const size = parts.terminal.termSize();
-      send({ type: "create", target, cols: size?.cols ?? 80, rows: size?.rows ?? 24, command, resume });
+      send({ type: "create", target, cols: size?.cols ?? 80, rows: size?.rows ?? 24, command, resume, name });
     },
     async createLocal() {
       const dir = await open({ directory: true });
