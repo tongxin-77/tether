@@ -16,7 +16,9 @@ import { type Component, type Ctx, html } from "./ui/component";
 import { ask, type MenuItem, showMenu } from "./ui/dialogs";
 import { overlay } from "./ui/layout";
 import { type AppState, type Store, activeSession, shallow } from "./ui/store";
-import { CHANGE_LETTER, type ChangeNode, type FileMark, changeTree, dirCounts, mapChanges, markOf } from "./file-changes";
+import { type ChangeNode, type FileMark, changeTree, dirCounts, mapChanges, markOf, relUnder } from "./file-changes";
+import { fileBadgeHtml } from "./file-icon";
+import type { GitSource } from "./git-source";
 import { groupSessions } from "./workspace";
 // 本文件中 t 多为目录树（Tree）变量，词条函数以 tr 引入
 import { type MessageKey, fmtDateTime, fmtNum, onLocaleChange, t as tr, tn } from "./i18n";
@@ -155,11 +157,10 @@ const WIDTH_KEY = "tether.files.width";
 const ONLY_KEY = "tether.files.onlyChanges";
 const FOLDER_SVG = icon("folder", "fs-icon");
 const FOLDER_OPEN_SVG = icon("folder-open", "fs-icon");
-const FILE_SVG = icon("file", "fs-icon");
-const MD_SVG = icon("file-text", "fs-icon");
 const ARROW_SVG = icon("chevron-right");
 
 let panel: HTMLElement;
+let gitSrc: GitSource;
 let conflictDlg: HTMLDialogElement;
 /** 在本组件的元素（文件栏、同名冲突对话框）中按 id 查找 */
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => (panel.querySelector<T>(`#${id}`) ?? conflictDlg.querySelector<T>(`#${id}`))!;
@@ -198,7 +199,8 @@ let onlyChanges = false;
 /** 上次渲染时当前目录的变更（右键「查看变更」用） */
 let git: GitView | undefined;
 
-export function createFiles(ctx: Ctx): FilesPanel {
+export function createFiles(ctx: Ctx, git: GitSource): FilesPanel {
+  gitSrc = git;
   panel = html(`    <aside id="files">
       <!-- 左缘拖动调整文件栏宽度 -->
       <div id="fs-resize"></div>
@@ -523,7 +525,6 @@ function parentOf(s: FsSession, p: string): string | null {
   return /^[A-Za-z]:$/.test(up) ? up + "\\" : up;
 }
 
-const isMarkdown = (p: string) => /\.(md|markdown)$/i.test(p);
 const isHtml = (p: string) => /\.html?$/i.test(p);
 
 function baseName(p: string) {
@@ -789,21 +790,14 @@ function relOf(root: string, path: string) {
   return path.slice(root.length).replace(/^[\\/]/, "").replace(/\\/g, "/");
 }
 
-/** 变更标注：文件（与未跟踪的目录）名称按状态着色并在后面加状态字母，含变更的目录显示变更数 */
+/** 变更标注：文件（与未跟踪的目录）名称按状态着色，含变更的目录名称按修改着色；状态与变更数写在悬停提示里 */
 function decorate(el: HTMLElement, m: FileMark | undefined, count = 0) {
   if (m) {
     el.classList.add(`git-${m.kind}`);
     el.dataset.git = m.path;
-    const tag = document.createElement("span");
-    tag.className = "fs-git";
-    tag.textContent = CHANGE_LETTER[m.kind];
-    el.append(tag);
     el.title += `\n${tr(`changes.kind.${m.kind}` as MessageKey)}${m.orig ? `  ${m.orig} → ${m.path}` : ""}`;
   } else if (count) {
-    const n = document.createElement("span");
-    n.className = "fs-git-n";
-    n.textContent = String(count);
-    el.append(n);
+    el.classList.add("git-dir");
     el.title += `\n${tn("files.changesIn", count)}`;
   }
 }
@@ -823,10 +817,12 @@ function row(t: Tree, e: FsEntry, path: string, depth: number, folder: boolean, 
   el.classList.toggle("link", e.isLink);
   el.dataset.path = path;
   el.dataset.dir = folder ? "1" : "";
-  el.style.paddingLeft = `${4 + depth * 14}px`;
+  // 每级缩进 16px（箭头 12 + 间距 4），子项箭头落在父项图标下；--d 供 CSS 画缩进参考线
+  el.style.setProperty("--d", String(depth));
   el.classList.toggle("open", folder && expanded);
-  el.classList.toggle("md", !folder && isMarkdown(e.name));
-  const ico = folder ? (expanded ? FOLDER_OPEN_SVG : FOLDER_SVG) : isMarkdown(e.name) ? MD_SVG : FILE_SVG;
+  // 多选时，最近单击的项（键盘光标）加细框
+  el.classList.toggle("lead", t.selected.size > 1 && t.anchor === path);
+  const ico = folder ? (expanded ? FOLDER_OPEN_SVG : FOLDER_SVG) : fileBadgeHtml(e.name);
   el.innerHTML = `<span class="fs-arrow">${folder ? ARROW_SVG : ""}</span>${ico}<span class="fs-name"></span>`;
   el.querySelector(".fs-name")!.textContent = e.name;
   const info = [e.name];
@@ -839,7 +835,7 @@ function row(t: Tree, e: FsEntry, path: string, depth: number, folder: boolean, 
 function note(text: string, depth: number, error = false) {
   const el = document.createElement("div");
   el.className = error ? "fs-note error" : "fs-note";
-  el.style.paddingLeft = `${18 + depth * 14}px`;
+  el.style.paddingLeft = `${24 + depth * 16}px`;
   el.textContent = text;
   return el;
 }
@@ -1037,9 +1033,27 @@ async function preview(s: FsSession, path: string, kind = previewKind(path) ?? "
       },
       reload: (edit) => preview(s, path, kind, edit),
       reveal,
+      encoding: meta.encoding,
+      crlf: meta.crlf,
+      gitDiff: () => gitDiffOf(s, path),
     },
     edit,
   );
+}
+
+/** 文件相对 HEAD 的 diff（编辑器行号栏的改动标记）：按 store 里的变更判断，没有变更为空串，不在仓库里为 undefined */
+async function gitDiffOf(s: FsSession, path: string): Promise<string | undefined> {
+  const dir = parentOf(s, path);
+  const g = dir === null ? undefined : gitView(s, dir);
+  const cs = g && store.get().changes.get(g.key);
+  const rel = cs && relUnder(path, cs.root);
+  if (!g || !cs || !rel) return undefined;
+  // 未跟踪的目录只有目录本身一条记录（在上级目录里才能对上）
+  const m = markOf(g.marks, baseName(path)) ?? cs.files.find((f) => f.kind === "untracked" && f.path.endsWith("/") && rel.startsWith(f.path));
+  if (!m || m.kind === "deleted") return "";
+  const untracked = m.kind === "untracked";
+  const target = isRemote(s) ? { kind: "remote" as const, sessionId: s.id } : { kind: "local" as const };
+  return (await gitSrc.diff(target, cs.root, untracked ? rel : m.path, untracked)).text;
 }
 
 async function download(s: FsSession, path: string) {

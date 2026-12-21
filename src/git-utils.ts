@@ -149,6 +149,38 @@ export function classifyDiff(text: string, maxLines: number): { lines: DiffLine[
   return { lines, truncated: all.length > maxLines };
 }
 
+export type LineMarkKind = "add" | "mod" | "del";
+
+/** 单文件 diff 换算成新文件各行的改动标记（编辑器行号栏）：一段连续的删 + 增里，与删除行数对得上的增行算修改、多出的算新增；
+ *  只删不增的位置标在删除处的上一行（在文件开头则标第 1 行），行号 1 起 */
+export function lineMarks(diff: string): { line: number; kind: LineMarkKind }[] {
+  const out: { line: number; kind: LineMarkKind }[] = [];
+  let dels = 0;
+  let adds: number[] = [];
+  let at = 1;
+  const flush = () => {
+    adds.forEach((line, i) => out.push({ line, kind: i < dels ? "mod" : "add" }));
+    if (dels && !adds.length) out.push({ line: Math.max(1, at - 1), kind: "del" });
+    dels = 0;
+    adds = [];
+  };
+  for (const l of classifyDiff(diff, Number.MAX_SAFE_INTEGER).lines) {
+    if (l.kind === "del") {
+      if (adds.length) flush();
+      dels++;
+    } else if (l.kind === "add") {
+      adds.push(l.new!);
+      at = l.new! + 1;
+    } else {
+      flush();
+      if (l.kind === "ctx") at = l.new! + 1;
+      else if (l.kind === "hunk") at = Number(/\+(\d+)/.exec(l.text)?.[1] ?? 1);
+    }
+  }
+  flush();
+  return out;
+}
+
 /** 多文件 patch（git show）按行首（开头或 \n 之后）的 `diff --git ` 拆成各文件的片段；
  *  内容里的 \r、U+2028 等不算分界。类型变更（普通文件 ↔ 符号链接）同一路径会有相邻两段 */
 export function splitPatch(diff: string): string[] {

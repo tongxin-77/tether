@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildChangeSet, classifyDiff, commitParts, diffTabKey, diffTabLabel, filterRefs, graphRuns, joinRepoPath, parseDecor, parseLog, parseNumstat, parseNumstatZ, numstatNewPath, parseRefs, parseStatusV2, patchPartPath, relTime, splitPatch, switchTarget, unquotePath } from "./git-utils";
+import { buildChangeSet, classifyDiff, commitParts, diffTabKey, diffTabLabel, filterRefs, graphRuns, joinRepoPath, lineMarks, parseDecor, parseLog, parseNumstat, parseNumstatZ, numstatNewPath, parseRefs, parseStatusV2, patchPartPath, relTime, splitPatch, switchTarget, unquotePath } from "./git-utils";
 
 const US = "\x1f";
 
@@ -327,5 +327,25 @@ describe("diff 标签", () => {
   it("joinRepoPath：本地用反斜杠，远程用 /", () => {
     expect(joinRepoPath("C:\\r\\", "src/a.ts", false)).toBe("C:\\r\\src\\a.ts");
     expect(joinRepoPath("/home/u/r/", "src/a.ts", true)).toBe("/home/u/r/src/a.ts");
+  });
+});
+
+describe("lineMarks", () => {
+  const head = "diff --git a/x b/x\nindex 1..2 100644\n--- a/x\n+++ b/x\n";
+  it("删加配对为修改，多出的增行为新增", () => {
+    const d = head + "@@ -1,3 +1,4 @@\n a\n-b\n+B\n+C\n c\n";
+    expect(lineMarks(d)).toEqual([{ line: 2, kind: "mod" }, { line: 3, kind: "add" }]);
+  });
+  it("只删不增标在上一行，文件开头标第 1 行", () => {
+    expect(lineMarks(head + "@@ -1,3 +1,2 @@\n a\n-b\n c\n")).toEqual([{ line: 1, kind: "del" }]);
+    expect(lineMarks(head + "@@ -1,2 +1,1 @@\n-a\n b\n")).toEqual([{ line: 1, kind: "del" }]);
+  });
+  it("多个 hunk 按各自起始行号；未跟踪文件全是新增", () => {
+    const d = head + "@@ -1,1 +1,1 @@\n-a\n+A\n@@ -10,2 +10,3 @@\n j\n+k\n l\n";
+    expect(lineMarks(d)).toEqual([{ line: 1, kind: "mod" }, { line: 11, kind: "add" }]);
+    expect(lineMarks("--- /dev/null\n+++ b/n\n@@ -0,0 +1,2 @@\n+a\n+b\n")).toEqual([{ line: 1, kind: "add" }, { line: 2, kind: "add" }]);
+  });
+  it("内容以 -- / ++ 开头的行仍按增删算", () => {
+    expect(lineMarks(head + "@@ -1,1 +1,1 @@\n--- x\n+++ y\n")).toEqual([{ line: 1, kind: "mod" }]);
   });
 });

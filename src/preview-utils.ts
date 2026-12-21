@@ -172,3 +172,55 @@ export function sectionForLine(chunks: readonly { lines: number }[], line: numbe
   const last = Math.max(0, chunks.length - 1);
   return { index: last, within: Math.max(0, (chunks[last]?.lines ?? 1) - 1) };
 }
+
+/** 标签栏同名文件的区分：每个路径返回最短的能和其它同名文件区分开的父目录（`/` 分隔）；文件名唯一的为空串。文件名比较忽略大小写 */
+export function tabDirs(paths: readonly string[]): string[] {
+  const parts = paths.map((p) => p.replace(/[\\/]+$/, "").split(/[\\/]+/));
+  const key = (segs: string[]) => segs[segs.length - 1].toLowerCase();
+  return parts.map((segs, i) => {
+    const others = parts.filter((o, j) => j !== i && key(o) === key(segs));
+    if (!others.length) return "";
+    const dirs = segs.slice(0, -1);
+    for (let k = 1; k <= dirs.length; k++) {
+      const tail = dirs.slice(-k).join("/").toLowerCase();
+      if (others.every((o) => o.slice(0, -1).slice(-k).join("/").toLowerCase() !== tail)) return dirs.slice(-k).join("/");
+    }
+    return dirs.join("/");
+  });
+}
+
+/** 按文件内容判断缩进：以 Tab 开头的行多于以空格开头的行时用 Tab；否则取相邻缩进行的缩进差中最常见的 2 / 4 / 8。
+ *  没有缩进行时为 4 个空格。只看前 maxLines 行 */
+export function detectIndent(text: string, maxLines = 2000): { tabs: boolean; size: number } {
+  let tabs = 0;
+  let spaces = 0;
+  let prev = 0;
+  const votes = new Map<number, number>();
+  for (const line of text.split(/\r?\n/, maxLines)) {
+    if (!line.trim()) continue;
+    if (line[0] === "\t") {
+      tabs++;
+      continue;
+    }
+    const n = line.length - line.trimStart().length;
+    if (n && line[0] === " ") spaces++;
+    const d = Math.abs(n - prev);
+    if (d === 2 || d === 4 || d === 8) votes.set(d, (votes.get(d) ?? 0) + 1);
+    prev = n;
+  }
+  if (tabs > spaces) return { tabs: true, size: 4 };
+  let size = 4;
+  let best = 0;
+  for (const [d, c] of votes) if (c > best || (c === best && d < size)) [size, best] = [d, c];
+  return { tabs: false, size };
+}
+
+/** 状态栏里显示的语言名；纯文本为空串（由调用方取本地化词条） */
+export function langName(lang: EditorLang): string {
+  const NAMES: Record<EditorLang, string> = {
+    markdown: "Markdown", yaml: "YAML", json: "JSON", properties: "Properties", toml: "TOML", shell: "Shell", plain: "",
+    javascript: "JavaScript", jsx: "JSX", typescript: "TypeScript", tsx: "TSX", rust: "Rust", go: "Go", python: "Python", java: "Java",
+    cpp: "C/C++", csharp: "C#", html: "HTML", css: "CSS", scss: "SCSS", sass: "Sass", sql: "SQL", xml: "XML",
+  };
+  return NAMES[lang];
+}

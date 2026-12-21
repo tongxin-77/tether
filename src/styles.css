@@ -31,6 +31,8 @@
   --danger: #c97b6b;
   --danger-soft: #f3d9d1;
   --special: #9a7a9c;               /* SSH、子代理、Markdown */
+  --git-mod: #4f7fb8;                /* git：修改（文件树文件名、编辑器行号栏） */
+  --git-untracked: #b5653f;          /* git：未跟踪 */
   --special-soft: #ebdeea;
   --status-thinking: var(--warning-text);
   --status-thinking-bg: var(--warning-soft);
@@ -85,6 +87,8 @@
   --danger: #dc8f7f;
   --danger-soft: #4a2c26;
   --special: #c4a3c6;
+  --git-mod: #86aee0;
+  --git-untracked: #d99272;
   --special-soft: #3f3040;
   --status-thinking: var(--warning-text);
   --status-thinking-bg: var(--warning-soft);
@@ -139,6 +143,8 @@
   --danger: #c53030;
   --danger-soft: #fbeaea;
   --special: #7357e8;               /* 设计稿 --violet */
+  --git-mod: #2f6fd6;
+  --git-untracked: #b0532b;
   --special-soft: #f0ecfd;
   --status-thinking: var(--accent); /* 设计稿 .st-thinking 等 */
   --status-thinking-bg: var(--accent-soft);
@@ -199,6 +205,8 @@
   --danger: #f07a72;
   --danger-soft: #331a19;
   --special: #b897f2;
+  --git-mod: #7aa7f5;
+  --git-untracked: #e0906a;
   --special-soft: #261e38;
   --status-thinking: var(--accent);
   --status-thinking-bg: var(--accent-soft);
@@ -259,6 +267,8 @@
   --danger: #b4676e;                /* 设计稿 --berry */
   --danger-soft: #f3dadb;
   --special: #56647f;               /* 设计稿 --mist 系 */
+  --git-mod: #4a6f9e;
+  --git-untracked: #a85d3c;
   --special-soft: #e3e6ef;
   --status-thinking: #9a6630;       /* 设计稿 .cs.think 等 */
   --status-thinking-bg: #f5e4cc;
@@ -314,6 +324,8 @@
   --danger: #d08a90;
   --danger-soft: #4a2a2d;
   --special: #a3b0c8;
+  --git-mod: #8fb0d8;
+  --git-untracked: #d9997a;
   --special-soft: #2f3442;
   --status-thinking: #e6b47a;
   --status-thinking-bg: #4a3624;
@@ -370,6 +382,8 @@
   --danger: #c42b1c;
   --danger-soft: rgba(196, 43, 28, 0.12);
   --special: #0f6d6a;
+  --git-mod: #2563b8;
+  --git-untracked: #b4552c;
   --special-soft: rgba(23, 138, 134, 0.12);
   --status-thinking: #6b5cd6;       /* 设计稿 --st-think 等 */
   --status-thinking-bg: rgba(107, 92, 214, 0.12);
@@ -450,6 +464,8 @@
   --danger: #ff7d65;
   --danger-soft: rgba(255, 125, 101, 0.16);
   --special: #4fd1b8;
+  --git-mod: #7ab4f0;
+  --git-untracked: #ff9c74;
   --special-soft: rgba(79, 209, 184, 0.14);
   --status-thinking: #a89cff;
   --status-thinking-bg: rgba(168, 156, 255, 0.16);
@@ -529,6 +545,8 @@
   --danger: #a8645a;
   --danger-soft: #ebd6d2;
   --special: #a57f6c;               /* 设计稿 --clay */
+  --git-mod: #5a7591;
+  --git-untracked: #a0644c;
   --special-soft: #eadfd8;
   --status-thinking: #5c6e7b;       /* 设计稿 .st-think 等 */
   --status-thinking-bg: #dce1e5;
@@ -588,6 +606,8 @@
   --danger: #d4978b;
   --danger-soft: #4a3532;
   --special: #cf9f88;               /* 原版暗色 --clay */
+  --git-mod: #9cb3cb;
+  --git-untracked: #d6a088;
   --special-soft: #45372f;
   --status-thinking: #9fb0c1;
   --status-thinking-bg: #353d45;
@@ -648,6 +668,8 @@
   --danger: #e0445f;
   --danger-soft: rgba(224, 68, 95, 0.1);
   --special: #1e9cc4;
+  --git-mod: #2f6ee0;
+  --git-untracked: #c25a2a;
   --special-soft: rgba(30, 156, 196, 0.1);
   --status-thinking: #a36f10;
   --status-thinking-bg: rgba(201, 138, 27, 0.1);
@@ -712,6 +734,8 @@
   --danger: #f2677e;                /* 设计稿 --wait */
   --danger-soft: rgba(242, 103, 126, 0.1);
   --special: #5bc6e8;               /* 设计稿 --agent */
+  --git-mod: #7aa9ff;
+  --git-untracked: #f09a6c;
   --special-soft: rgba(91, 198, 232, 0.1);
   --status-thinking: #f0b65a;       /* 设计稿 .status.* */
   --status-thinking-bg: rgba(240, 182, 90, 0.07);
@@ -1145,21 +1169,61 @@ li:hover .close, li.active .close { visibility: visible; }
 #preview.on-term { bottom: auto; box-shadow: var(--shadow-soft); }
 #preview.on-term #pv-head { border-bottom: none; }
 #terminals:has(> #preview:not([hidden]):not(.on-term)) .term { visibility: hidden; }
-#terminals:has(> #preview.on-term:not([hidden])) .term { top: calc(var(--top) + 56px + var(--gap)); }
-#pv-head { display: flex; align-items: center; gap: 10px; flex-shrink: 0; height: 56px; padding: 0 14px 0 10px; border-bottom: 1px solid var(--border); }
-#pv-tabs { flex: 1; min-width: 0; display: flex; align-items: center; gap: 4px; overflow-x: auto; scrollbar-width: none; }
-.pv-tab { flex-shrink: 0; max-width: 220px; height: 34px; display: flex; align-items: center; gap: 6px; padding: 0 6px 0 12px; font-family: var(--f-mono); font-size: calc(13px + var(--font-adj)); font-weight: 700; color: var(--text-2); border-radius: 99px; cursor: pointer; user-select: none; }
+#terminals:has(> #preview.on-term:not([hidden])) .term { top: calc(var(--top) + 40px + var(--gap)); }
+/* 标签栏：高 40px，矩形标签撑满栏高；激活标签底部 2px 强调色条（不依赖背景色，各主题都看得清） */
+#pv-head { display: flex; align-items: stretch; gap: 8px; flex-shrink: 0; height: 40px; padding: 0 10px 0 4px; border-bottom: 1px solid var(--border); }
+#pv-head > :not(#pv-tabs) { align-self: center; }
+#pv-tabs { flex: 1; min-width: 0; display: flex; align-items: stretch; overflow-x: auto; scrollbar-width: none; }
+/* 两端还有藏着的标签时渐隐 */
+#pv-tabs.fade-l { -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 28px); mask-image: linear-gradient(90deg, transparent 0, #000 28px); }
+#pv-tabs.fade-r { -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 36px), transparent 100%); mask-image: linear-gradient(90deg, #000 calc(100% - 36px), transparent 100%); }
+#pv-tabs.fade-l.fade-r { -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 28px, #000 calc(100% - 36px), transparent 100%); mask-image: linear-gradient(90deg, transparent 0, #000 28px, #000 calc(100% - 36px), transparent 100%); }
+.pv-tab { position: relative; flex-shrink: 0; max-width: 220px; display: flex; align-items: center; gap: 7px; padding: 0 6px 0 11px; font: 400 calc(14.5px + var(--font-adj))/1 var(--f-ui); color: var(--text-2); border-radius: var(--r-sm) var(--r-sm) 0 0; cursor: pointer; user-select: none; transition: background-color var(--motion), color var(--motion); }
 .pv-tab-term { padding-right: 12px; }
+.pv-tab-term svg.i { width: 15px; height: 15px; }
 .pv-tab:hover { color: var(--text); background: var(--surface-hover); }
 .pv-tab.active { color: var(--text); background: var(--surface); }
+.pv-tab.active::after { content: ""; position: absolute; left: 6px; right: 6px; bottom: 0; height: 2px; background: var(--accent); border-radius: 2px 2px 0 0; }
 .pv-tab-term.active { color: var(--accent-strong); }
 .pv-tab-name { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+/* 同名文件后面的父目录 */
+.pv-tab-dir { flex-shrink: 0; font-size: calc(13.5px + var(--font-adj)); color: var(--text-3); }
+.pv-tab-dir:empty { display: none; }
+.pv-tab-lock { display: none; color: var(--text-3); }
+.pv-tab-lock svg.i { width: 12px; height: 12px; }
+.pv-tab.readonly .pv-tab-lock { display: grid; }
 /* diff 标签的来源标记：「变更」或提交短哈希 */
-.pv-tab-tag { flex-shrink: 0; padding: 0 5px; font: 700 calc(11px + var(--font-adj))/15px var(--f-mono); color: var(--accent-strong); background: var(--accent-soft); border-radius: 99px; }
-.pv-tab-x { flex-shrink: 0; width: 22px; height: 22px; display: grid; place-items: center; padding: 0; color: var(--text-3); background: none; border: none; border-radius: 99px; cursor: pointer; }
+.pv-tab-tag { flex-shrink: 0; padding: 1px 5px; font: 600 calc(12px + var(--font-adj))/14px var(--f-mono); color: var(--accent-strong); background: var(--accent-soft); border-radius: 4px; }
+/* 关闭槽：× 与未保存圆点共用一个 18px 位置；× 只在 hover 与当前标签显示，未保存时显示圆点、hover 变回 × */
+.pv-tab-x { position: relative; flex-shrink: 0; width: 18px; height: 18px; display: grid; place-items: center; padding: 0; color: var(--text-3); background: none; border: none; border-radius: 4px; cursor: pointer; }
 .pv-tab-x:hover { color: var(--text); background: var(--raised); }
-.pv-tab-x svg.i { width: 13px; height: 13px; }
-.pv-btn { flex-shrink: 0; height: 32px; padding: 0 16px; font-weight: 800; color: var(--text); background: var(--surface); border: none; border-radius: 99px; cursor: pointer; }
+.pv-tab-x svg.i { width: 12px; height: 12px; visibility: hidden; }
+.pv-tab-dot { position: absolute; width: 7px; height: 7px; border-radius: 50%; background: var(--text-2); visibility: hidden; }
+.pv-tab:is(:hover, .active) .pv-tab-x svg.i { visibility: visible; }
+.pv-tab.dirty .pv-tab-dot { visibility: visible; }
+.pv-tab.dirty:not(:hover) .pv-tab-x svg.i { visibility: hidden; }
+.pv-tab.dirty:hover .pv-tab-dot { visibility: hidden; }
+.pv-tab-x:focus-visible svg.i { visibility: visible; }
+/* 文件类型图标：色块加字母（标签栏与文件树共用），颜色按扩展名，Markdown 用主题的 --special */
+.fi { flex-shrink: 0; width: 15px; height: 15px; display: grid; place-items: center; font: 700 7.5px/1 var(--f-mono); letter-spacing: -0.02em; color: #fff; border-radius: 3px; }
+.fi-ts { background: #3b78c4; }
+.fi-js { color: #2a2206; background: #d9b53a; }
+.fi-css { background: #8a5cc7; }
+.fi-html { background: #d2603a; }
+.fi-md { background: var(--special); }
+.fi-json { background: #b08a2e; }
+.fi-yaml { background: #9b6b3f; }
+.fi-rs { background: #b7562f; }
+.fi-go { background: #2b9bb5; }
+.fi-py { background: #3c7a9e; }
+.fi-java { background: #c0663a; }
+.fi-c { background: #5b6fa8; }
+.fi-db { background: #6a8caf; }
+.fi-xml { background: #c47a3b; }
+.fi-sh { background: #4f8a5b; }
+.fi-img { background: #8f6fb0; }
+.fi-tx { background: var(--text-3); }
+.pv-btn { flex-shrink: 0; height: 28px; padding: 0 13px; font-size: calc(14px + var(--font-adj)); font-weight: 600; color: var(--text); background: var(--surface); border: none; border-radius: 99px; cursor: pointer; }
 .pv-btn:hover { background: var(--surface-hover); }
 .pv-btn.primary { color: var(--on-accent); background: var(--accent); }
 .pv-btn.primary:hover { background: var(--accent-strong); }
@@ -1167,7 +1231,36 @@ li:hover .close, li.active .close { visibility: visible; }
 .pv-btn.primary:disabled:hover { background: var(--accent); }
 #pv-note { flex-shrink: 0; padding: 3px 10px; font-size: calc(12px + var(--font-adj)); font-weight: 700; color: var(--warning-text); background: var(--warning-soft); border-radius: 99px; }
 /* 编辑器（CodeMirror，配色见 editor.ts）：占满正文区域，自身滚动 */
-#pv-editor { flex: 1; min-height: 0; padding-top: 6px; }
+#pv-editor { flex: 1; min-height: 0; }
+/* 顶部查找栏：输入框内 Cc / W / .* 开关，旁边是「第几个 / 共几个」，左侧箭头展开替换行 */
+.tf-search { display: grid; gap: 5px; padding: 6px 8px; font: calc(14px + var(--font-adj))/1 var(--f-ui); }
+.tf-row { display: flex; align-items: center; gap: 4px; }
+.tf-in { flex: 0 1 320px; min-width: 0; height: 26px; display: flex; align-items: center; gap: 2px; padding: 0 3px 0 8px; background: var(--popover); border-radius: 6px; box-shadow: inset 0 0 0 1px var(--border); cursor: text; }
+.tf-in:focus-within { box-shadow: inset 0 0 0 1px var(--accent); }
+.tf-in input { flex: 1; min-width: 0; padding: 0; font: calc(14.5px + var(--font-adj)) var(--f-mono); color: var(--text); background: none; border: none; outline: none; }
+.tf-opt { min-width: 22px; height: 20px; padding: 0 4px; display: grid; place-items: center; font: 600 calc(13px + var(--font-adj))/1 var(--f-mono); color: var(--text-3); border-radius: 4px; cursor: pointer; user-select: none; }
+.tf-opt:hover { color: var(--text); background: var(--surface-hover); }
+.tf-opt.on { color: var(--accent-strong); background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent-muted); }
+.tf-n { padding: 0 8px; white-space: nowrap; color: var(--text-2); }
+.tf-n.none { color: var(--danger); }
+.tf-ib { width: 24px; height: 24px; flex: none; display: grid; place-items: center; padding: 0; color: var(--text-2); background: none; border: none; border-radius: 5px; cursor: pointer; }
+.tf-ib:hover { color: var(--text); background: var(--surface-hover); }
+.tf-ib svg.i { width: 14px; height: 14px; }
+.tf-more svg.i { transition: transform var(--motion); }
+.tf-more.open svg.i { transform: rotate(90deg); }
+.tf-end { margin-left: auto; }
+.tf-sp { width: 24px; flex: none; }
+.tf-btn { height: 24px; padding: 0 10px; font: 500 calc(14px + var(--font-adj)) var(--f-ui); color: var(--text); background: var(--popover); border: none; border-radius: 6px; box-shadow: inset 0 0 0 1px var(--border); cursor: pointer; }
+.tf-btn:hover { background: var(--surface-hover); }
+/* 底部状态栏：行列（点击跳到行）、选区、编码、换行、缩进、语言、只读锁 */
+#pv-status { flex-shrink: 0; display: flex; align-items: center; height: 26px; padding: 0 6px; font: calc(13.5px + var(--font-adj))/1 var(--f-ui); color: var(--text-2); border-top: 1px solid var(--border); }
+.sb-r { margin-left: auto; display: flex; align-items: center; }
+.sb-i { height: 20px; display: flex; align-items: center; gap: 4px; padding: 0 7px; font: inherit; color: inherit; white-space: nowrap; background: none; border: none; border-radius: 4px; }
+button.sb-i { cursor: pointer; }
+button.sb-i:hover { color: var(--text); background: var(--surface-hover); }
+.sb-i.txt { color: var(--text-3); }
+.sb-i.locked { color: var(--warning-text); }
+.sb-i svg.i { width: 12px; height: 12px; }
 #pv-body { flex: 1; overflow: auto; outline: none; }
 #pv-doc { padding: 22px 34px 40px; font-size: calc(14px + var(--font-adj)); line-height: 1.75; color: var(--text); word-wrap: break-word; }
 /* 分段：屏外段落跳过布局与绘制，未渲染时高度取 JS 按行数估算的 contain-intrinsic-size */
@@ -1176,7 +1269,11 @@ li:hover .close, li.active .close { visibility: visible; }
 /* 纯文本：等宽、保留空白、长行自动折行 */
 /* diff 标签：diff 自带行号与内边距，铺满宽度（宽于面板时 #pv-body 横向滚动） */
 #pv-doc.diffdoc { padding: 0; }
-#pv-doc.plain { font-family: var(--f-mono); font-size: calc(13px + var(--font-adj)); line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 4; }
+/* 只读纯文本：和编辑器一样有行号列、不折行（长行横向滚动，行号列固定在左侧） */
+#pv-doc.plain { width: max-content; min-width: 100%; padding: 4px 0 8px; font-family: var(--f-mono); font-size: calc(15px + var(--font-adj)); line-height: 1.46; white-space: pre; tab-size: 4; }
+#pv-doc.plain > .pv-sec { display: flex; }
+.pv-ln { position: sticky; left: 0; z-index: 1; flex: none; min-width: calc(3.4em + 26px); padding: 0 26px 0 8px; font-size: calc(14px + var(--font-adj)); line-height: calc((15px + var(--font-adj)) * 1.46); text-align: right; color: var(--text-3); background: var(--popover); border-right: 1px solid var(--border); user-select: none; }
+.pv-code { padding: 0 12px 0 10px; }
 #pv-doc h1, #pv-doc h2, #pv-doc h3, #pv-doc h4, #pv-doc h5, #pv-doc h6 { margin: 1.3em 0 0.4em; font-weight: 800; line-height: 1.35; }
 #pv-doc h1 { font-size: calc(24px + var(--font-adj)); }
 #pv-doc h2 { font-size: calc(17px + var(--font-adj)); color: var(--accent-strong); }
@@ -1207,7 +1304,7 @@ li:hover .close, li.active .close { visibility: visible; }
 .tree-panel { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 10px; padding: 14px; background: var(--surface); border-radius: var(--r-xl); }
 #files-head { display: flex; align-items: center; gap: 2px; }
 .fs-head-ico { margin-right: 8px; color: var(--accent); }
-#fs-title { flex: 1; min-width: 0; font-size: calc(14px + var(--font-adj)); font-weight: 800; user-select: none; }
+#fs-title { flex: 1; min-width: 0; font-size: calc(14.5px + var(--font-adj)); font-weight: 600; user-select: none; }
 #fs-path, #fs-path-input { flex-shrink: 0; padding: 7px 10px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-family: var(--f-mono); font-size: calc(11.5px + var(--font-adj)); color: var(--text-2); background: var(--raised); border-radius: 10px; }
 #fs-path:empty { display: none; }
 #fs-path { cursor: text; }
@@ -1234,29 +1331,33 @@ li:hover .close, li.active .close { visibility: visible; }
 #fs-resize { left: -10px; }
 #files.collapsed #fs-resize { display: none; }
 
-#fs-tree { flex: 1; min-height: 0; margin: 0 -6px; padding: 0 6px; overflow: auto; font-size: calc(13px + var(--font-adj)); user-select: none; }
+/* 文件树：行高 22px、选中为通栏色条（不改字重）；树有焦点时用强调色，失焦变灰；多选时键盘光标所在行加细框 */
+#fs-tree { flex: 1; min-height: 0; margin: 0 -14px; overflow: auto; font-size: calc(14.5px + var(--font-adj)); user-select: none; }
 #fs-tree:focus { outline: none; }
-.fs-row { display: flex; align-items: center; gap: 6px; height: 28px; padding-right: 8px; white-space: nowrap; border-radius: var(--r-sm); cursor: pointer; }
-.fs-row:hover { background: var(--surface-hover); }
-.fs-row.selected { font-weight: 700; background: var(--raised); box-shadow: var(--shadow-soft); }
+/* 每级缩进 16px（箭头 12 + 间距 4），子项箭头落在父项图标下；参考线画在各级父项箭头的中线 */
+.fs-row { display: flex; align-items: center; gap: 4px; height: 22px; padding: 0 10px 0 calc(var(--d, 0) * 16px + 8px); white-space: nowrap; cursor: pointer;
+  background-image: repeating-linear-gradient(90deg, transparent 0 13.5px, var(--border) 13.5px 14.5px, transparent 14.5px 16px);
+  background-size: calc(var(--d, 0) * 16px) 100%; background-repeat: no-repeat; }
+.fs-row:hover { background-color: var(--surface-hover); }
+.fs-row.selected { background-color: color-mix(in srgb, var(--text) 7%, transparent); }
+#fs-tree:focus .fs-row.selected { background-color: color-mix(in srgb, var(--accent) 36%, transparent); }
+#fs-tree:focus .fs-row.lead { box-shadow: inset 0 0 0 1px var(--accent); }
 .fs-arrow { width: 12px; flex-shrink: 0; display: grid; place-items: center; color: var(--text-3); }
-.fs-arrow svg.i { width: 12px; height: 12px; transition: transform var(--motion); }
+.fs-arrow svg.i { width: 10px; height: 10px; stroke-width: 2.2; transition: transform var(--motion); }
 .fs-row.open .fs-arrow svg.i { transform: rotate(90deg); }
-svg.fs-icon { width: 15px; height: 15px; color: var(--text-3); }
-.fs-row[data-dir="1"] .fs-icon { color: var(--accent); }
-.fs-row.md .fs-icon { color: var(--special); }
-.fs-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+svg.fs-icon { width: 15px; height: 15px; color: var(--text-2); }
+.fs-row .fi { width: 14px; height: 14px; font-size: 7px; }
+.fs-name { min-width: 0; margin-left: 2px; overflow: hidden; text-overflow: ellipsis; }
 .fs-row.link .fs-name { font-style: italic; }
 .fs-note { padding-top: 4px; padding-bottom: 4px; font-size: calc(12px + var(--font-adj)); white-space: nowrap; color: var(--text-3); }
 .fs-note.error { white-space: normal; word-break: break-all; color: var(--danger); }
-/* git 变更标注（参照 VS Code：修改黄、新增 / 未跟踪绿、删除 / 冲突红；重命名同变更面板用 special）；含变更的目录显示变更数 */
+/* git 变更标注（参照 IDEA）：只给名称着色——修改蓝、新增绿、未跟踪红棕、删除 / 冲突红、重命名 special；含变更的目录也按修改着色 */
 #fs-only.on { color: var(--accent); background: var(--accent-soft); }
-.fs-git, .fs-git-n { flex-shrink: 0; margin-left: auto; font-family: var(--f-mono); font-size: calc(11px + var(--font-adj)); font-weight: 700; }
-.fs-git-n { min-width: 18px; padding: 0 5px; line-height: 16px; text-align: center; color: var(--warning-text); background: var(--warning-soft); border-radius: 99px; }
-.fs-row.git-modified :is(.fs-name, .fs-git) { color: var(--warning-text); }
-.fs-row:is(.git-added, .git-untracked) :is(.fs-name, .fs-git) { color: var(--success-text); }
-.fs-row:is(.git-deleted, .git-conflict) :is(.fs-name, .fs-git) { color: var(--danger); }
-.fs-row.git-renamed :is(.fs-name, .fs-git) { color: var(--special); }
+.fs-row:is(.git-modified, .git-dir) .fs-name { color: var(--git-mod); }
+.fs-row.git-added .fs-name { color: var(--success-text); }
+.fs-row.git-untracked .fs-name { color: var(--git-untracked); }
+.fs-row:is(.git-deleted, .git-conflict) .fs-name { color: var(--danger); }
+.fs-row.git-renamed .fs-name { color: var(--special); }
 .fs-row.git-deleted .fs-name { text-decoration: line-through; }
 /* 拖入上传时的目标高亮 */
 #fs-tree.drop, .fs-row.drop { outline: 2px dashed var(--accent); outline-offset: -2px; background: var(--accent-soft); }

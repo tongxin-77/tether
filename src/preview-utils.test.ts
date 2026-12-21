@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { marked } from "marked";
-import { MAX_EDIT, chunkLines, editBlock, editorLang, groupBlocks, htmlDepth, previewKind, sectionForLine } from "./preview-utils";
+import { MAX_EDIT, chunkLines, detectIndent, editBlock, editorLang, groupBlocks, htmlDepth, langName, previewKind, sectionForLine, tabDirs } from "./preview-utils";
 import { yamlProblems } from "./yaml-check";
 
 describe("previewKind", () => {
@@ -180,5 +180,38 @@ describe("sectionForLine", () => {
 `));
     const { index, within } = sectionForLine(cs, 333);
     expect(cs[index].text.split(/\r?\n/)[within]).toBe("l333");
+  });
+});
+
+describe("tabDirs", () => {
+  it("文件名唯一的不显示目录", () => {
+    expect(tabDirs(["C:\\w\\a.ts", "C:\\w\\b.ts"])).toEqual(["", ""]);
+  });
+  it("同名文件取最短的能区分开的父目录，文件名忽略大小写", () => {
+    expect(tabDirs(["C:\\w\\src\\ui\\index.ts", "C:\\w\\mcp\\index.ts", "C:\\w\\b.ts"])).toEqual(["ui", "mcp", ""]);
+    expect(tabDirs(["/r/a/x/Index.ts", "/r/b/x/index.ts"])).toEqual(["a/x", "b/x"]);
+  });
+  it("一个是另一个的祖先目录时，短的显示到根", () => {
+    expect(tabDirs(["/r/x/a.ts", "/q/r/x/a.ts"])).toEqual(["/r/x", "q/r/x"]);
+  });
+});
+
+describe("detectIndent", () => {
+  it("空格缩进取最常见的缩进差", () => {
+    expect(detectIndent("a {\n  b {\n    c\n  }\n}\n")).toEqual({ tabs: false, size: 2 });
+    expect(detectIndent("fn x() {\r\n    let a;\r\n    if a {\r\n        b\r\n    }\r\n}")).toEqual({ tabs: false, size: 4 });
+  });
+  it("Tab 开头的行更多时用 Tab", () => {
+    expect(detectIndent("a\n\tb\n\t\tc\n  d")).toEqual({ tabs: true, size: 4 });
+  });
+  it("没有缩进时为 4 个空格", () => {
+    expect(detectIndent("a\nb\n")).toEqual({ tabs: false, size: 4 });
+  });
+});
+
+describe("langName", () => {
+  it("代码语言有名字，纯文本为空串", () => {
+    expect(langName("typescript")).toBe("TypeScript");
+    expect(langName("plain")).toBe("");
   });
 });
