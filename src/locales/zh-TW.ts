@@ -65,7 +65,7 @@ const zhTW: Record<string, string> = {
   "settings.gpu.title": "GPU 加速算繪",
   "settings.gpu.sub": "使用 WebGL 算繪終端機，輸出密集時更流暢；顯示異常時可關閉",
   "settings.opacity.title": "視窗透明度",
-  "settings.opacity.sub": "100% 為完全不透明；調低後視窗背景半透明，文字與圖示不受影響",
+  "settings.opacity.sub": "100% 為完全不透明；調低後視窗背景半透明，文字與圖示不受影響。Ctrl+Alt+PageUp 設為 100%，Ctrl+Alt+PageDown 設為 30%",
   "settings.notify": "通知",
   "settings.sound.title": "提示音效",
   "settings.sound.sub": "跳出系統通知時播放鳥鳴提示音效；關閉後通知靜音",

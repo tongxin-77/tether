@@ -50,6 +50,8 @@ async function load(lang: CodeLang): Promise<{ ext: Extension; language: Languag
         return (await import("@codemirror/lang-cpp")).cpp();
       case "html":
         return (await import("@codemirror/lang-html")).html();
+      case "vue":
+        return (await import("@codemirror/lang-vue")).vue();
       case "css":
         return (await import("@codemirror/lang-css")).css();
       case "scss":

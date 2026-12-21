@@ -1210,6 +1210,7 @@ li:hover .close, li.active .close { visibility: visible; }
 .fi-js { color: #2a2206; background: #d9b53a; }
 .fi-css { background: #8a5cc7; }
 .fi-html { background: #d2603a; }
+.fi-vue { background: #3f9a6e; }
 .fi-md { background: var(--special); }
 .fi-json { background: #b08a2e; }
 .fi-yaml { background: #9b6b3f; }

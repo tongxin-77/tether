@@ -66,7 +66,7 @@ const zhCN = {
   "settings.gpu.title": "GPU 加速渲染",
   "settings.gpu.sub": "使用 WebGL 渲染终端，输出密集时更流畅；显示异常时可关闭",
   "settings.opacity.title": "窗口透明度",
-  "settings.opacity.sub": "100% 为完全不透明；调低后窗口背景半透明，文字与图标不受影响",
+  "settings.opacity.sub": "100% 为完全不透明；调低后窗口背景半透明，文字与图标不受影响。Ctrl+Alt+PageUp 设为 100%，Ctrl+Alt+PageDown 设为 30%",
   "settings.notify": "通知",
   "settings.sound.title": "提示音",
   "settings.sound.sub": "弹出系统通知时播放鸟鸣提示音；关闭后通知静音",

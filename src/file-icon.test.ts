@@ -8,6 +8,7 @@ describe("fileBadge", () => {
     expect(fileBadge("README.md")).toEqual({ label: "M", kind: "md" });
     expect(fileBadge("package.json")).toEqual({ label: "{}", kind: "json" });
     expect(fileBadge("lib.rs")).toEqual({ label: "RS", kind: "rs" });
+    expect(fileBadge("App.vue")).toEqual({ label: "V", kind: "vue" });
   });
   it("固定文件名与 .env 系列", () => {
     expect(fileBadge("Dockerfile").kind).toBe("sh");

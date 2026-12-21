@@ -195,6 +195,9 @@ export function createSettings(ctx: Ctx): SettingsDialog {
   let savedAppearance: Appearance = { opacity: 100 };
   /** 设置面板中编辑中的外观 */
   let draftAppearance: Appearance = { ...savedAppearance };
+  /** 已保存的完整配置（daemon 下发），透明度快捷键据此单独改外观并保存 */
+  let savedConfig: Config | undefined;
+  let unbindOpacity: (() => void)[] = [];
   /** 设置面板中编辑中的自定义联想命令 */
   let draftCompletions: CompletionItem[] = [];
   /** 当前生效（含预览中）的背景不透明度，0.3–1 */
@@ -348,6 +351,15 @@ export function createSettings(ctx: Ctx): SettingsDialog {
     draftAppearance.opacity = Number(opacityRange.value);
     previewAppearance();
   });
+
+  /** 透明度快捷键：等同于在设置里把滑块拖到该值并保存（有对话框打开时 keymap 不处理） */
+  function saveOpacity(opacity: number) {
+    if (!savedConfig) return;
+    savedAppearance = { ...savedAppearance, opacity };
+    draftAppearance = { ...savedAppearance };
+    previewAppearance();
+    send({ type: "setConfig", config: { ...savedConfig, appearance: savedAppearance } });
+  }
 
   // 试听：不受提示音开关影响
   $("sound-test").addEventListener("click", () => send({ type: "playSound" }));
@@ -621,13 +633,18 @@ export function createSettings(ctx: Ctx): SettingsDialog {
       overlay().append(hostDialog);
       // hub 设置区按 id 取元素，放入页面后再初始化
       initHub({ send });
+      unbindOpacity = [ctx.keymap.bind("Ctrl+Alt+PageUp", () => saveOpacity(100)), ctx.keymap.bind("Ctrl+Alt+PageDown", () => saveOpacity(30))];
     },
-    unmount: () => hostDialog.remove(),
+    unmount: () => {
+      hostDialog.remove();
+      for (const u of unbindOpacity) u();
+    },
     open: openSettings,
     isOpen: () => settings.open,
     onConfig(m) {
       fillShells(m.config.shell, m.shells);
       $("pwsh-hint").hidden = m.shells.some((s) => s.name === "PowerShell 7");
+      savedConfig = m.config;
       savedAppearance = m.config.appearance;
       draftAppearance = { ...savedAppearance };
       previewAppearance();

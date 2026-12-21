@@ -67,7 +67,7 @@ const en: Record<string, string> = {
   "settings.gpu.title": "GPU-accelerated rendering",
   "settings.gpu.sub": "Render the terminal with WebGL for smoother heavy output; turn off if display glitches",
   "settings.opacity.title": "Window opacity",
-  "settings.opacity.sub": "100% is fully opaque; lower values make the background translucent, text and icons unaffected",
+  "settings.opacity.sub": "100% is fully opaque; lower values make the background translucent, text and icons unaffected. Ctrl+Alt+PageUp sets 100%, Ctrl+Alt+PageDown sets 30%",
   "settings.notify": "Notifications",
   "settings.sound.title": "Sound",
   "settings.sound.sub": "Play a birdsong chime with system notifications; off mutes notifications",

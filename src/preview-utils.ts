@@ -35,7 +35,7 @@ export function previewKind(path: string): "md" | "text" | null {
 /** 有 Lezer / legacy 语言包的源码语言：编辑器、只读预览与 diff 共用（加载见 syntax.ts 的 loadLanguage） */
 export type CodeLang =
   | "javascript" | "jsx" | "typescript" | "tsx" | "rust" | "go" | "python" | "java" | "cpp" | "csharp"
-  | "html" | "css" | "scss" | "sass" | "sql" | "xml";
+  | "html" | "vue" | "css" | "scss" | "sass" | "sql" | "xml";
 export type EditorLang = "markdown" | "yaml" | "json" | "properties" | "toml" | "shell" | "plain" | CodeLang;
 
 /** 扩展名 → 源码语言（小写文件名；按顺序取第一个） */
@@ -51,6 +51,7 @@ const CODE_EXT: [RegExp, CodeLang][] = [
   [/\.(c|h|cpp|cc|cxx|c\+\+|hpp|hh|hxx|inl)$/, "cpp"],
   [/\.cs$/, "csharp"],
   [/\.html?$/, "html"],
+  [/\.vue$/, "vue"],
   [/\.(css|less)$/, "css"],
   [/\.scss$/, "scss"],
   [/\.sass$/, "sass"],
@@ -220,7 +221,7 @@ export function langName(lang: EditorLang): string {
   const NAMES: Record<EditorLang, string> = {
     markdown: "Markdown", yaml: "YAML", json: "JSON", properties: "Properties", toml: "TOML", shell: "Shell", plain: "",
     javascript: "JavaScript", jsx: "JSX", typescript: "TypeScript", tsx: "TSX", rust: "Rust", go: "Go", python: "Python", java: "Java",
-    cpp: "C/C++", csharp: "C#", html: "HTML", css: "CSS", scss: "SCSS", sass: "Sass", sql: "SQL", xml: "XML",
+    cpp: "C/C++", csharp: "C#", html: "HTML", vue: "Vue", css: "CSS", scss: "SCSS", sass: "Sass", sql: "SQL", xml: "XML",
   };
   return NAMES[lang];
 }

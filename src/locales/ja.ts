@@ -65,7 +65,7 @@ const ja: Record<string, string> = {
   "settings.gpu.title": "GPU アクセラレーション",
   "settings.gpu.sub": "WebGL でターミナルを描画し、大量出力時も滑らかにします。表示に問題がある場合はオフにしてください",
   "settings.opacity.title": "ウィンドウの不透明度",
-  "settings.opacity.sub": "100% は完全に不透明です。下げるとウィンドウの背景が半透明になります（文字とアイコンは影響を受けません）",
+  "settings.opacity.sub": "100% は完全に不透明です。下げるとウィンドウの背景が半透明になります（文字とアイコンは影響を受けません）。Ctrl+Alt+PageUp で 100%、Ctrl+Alt+PageDown で 30% になります",
   "settings.notify": "通知",
   "settings.sound.title": "通知音",
   "settings.sound.sub": "システム通知の表示時に鳥のさえずりを再生します。オフにすると通知は無音になります",

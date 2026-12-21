@@ -25,7 +25,7 @@ describe("previewKind", () => {
     expect(previewKind("README.md.template")).toBe("md");
   });
   it("源码在应用内按文本打开（SVG 除外）", () => {
-    for (const p of ["a.ts", "b.TSX", "c.mjs", "lib.rs", "main.go", "x.py", "A.java", "a.c", "a.hpp", "P.cs", "index.html", "a.htm", "s.css", "s.scss", "q.sql", "App.xaml", "a.csproj"]) {
+    for (const p of ["a.ts", "b.TSX", "c.mjs", "lib.rs", "main.go", "x.py", "A.java", "a.c", "a.hpp", "P.cs", "index.html", "a.htm", "App.vue", "s.css", "s.scss", "q.sql", "App.xaml", "a.csproj"]) {
       expect(previewKind(p), p).toBe("text");
     }
     expect(previewKind("logo.svg")).toBeNull();
@@ -60,7 +60,7 @@ describe("editorLang", () => {
       ["a.js", "javascript"], ["a.mjs", "javascript"], ["a.cjs", "javascript"], ["a.jsx", "jsx"],
       ["lib.rs", "rust"], ["main.go", "go"], ["x.py", "python"], ["x.pyi", "python"], ["A.java", "java"],
       ["a.c", "cpp"], ["a.h", "cpp"], ["a.cpp", "cpp"], ["a.cc", "cpp"], ["a.cxx", "cpp"], ["a.hpp", "cpp"], ["a.hh", "cpp"],
-      ["P.cs", "csharp"], ["index.html", "html"], ["a.HTM", "html"], ["s.css", "css"], ["s.less", "css"], ["s.scss", "scss"], ["s.sass", "sass"],
+      ["P.cs", "csharp"], ["index.html", "html"], ["a.HTM", "html"], ["App.VUE", "vue"], ["s.css", "css"], ["s.less", "css"], ["s.scss", "scss"], ["s.sass", "sass"],
       ["q.sql", "sql"], ["pom.xml", "xml"], ["logo.svg", "xml"], ["App.xaml", "xml"], ["a.csproj", "xml"], ["a.ts.example", "typescript"],
     ];
     for (const [p, lang] of cases) expect(editorLang(p), p).toBe(lang);
@@ -212,6 +212,7 @@ describe("detectIndent", () => {
 describe("langName", () => {
   it("代码语言有名字，纯文本为空串", () => {
     expect(langName("typescript")).toBe("TypeScript");
+    expect(langName("vue")).toBe("Vue");
     expect(langName("plain")).toBe("");
   });
 });

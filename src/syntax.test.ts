@@ -15,6 +15,7 @@ const SAMPLES: [CodeLang, string, string][] = [
   ["cpp", "#include <x>\nint main() { return 0; }", "return"],
   ["csharp", "public class A { void F() {} }", "class"],
   ["html", "<div id=\"a\"><script>let x = 1;</script></div>", "let"],
+  ["vue", "<template><p>{{ msg }}</p></template>\n<script setup>const a = 1;</script>", "const"],
   ["css", "a { color: red; }", "color"],
   ["scss", "$c: red;\na { color: $c; }", "color"],
   ["sass", "a\n  color: red", "color"],
