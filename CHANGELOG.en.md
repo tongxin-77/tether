@@ -4,6 +4,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.8.4] - 2026-12-21
+
+### ✨ Added
+
+- **`.vue` files open in the built-in editor**
+  - Syntax highlighting for Vue single-file components, also in the read-only preview and change diffs
+  - The tab bar and file tree show a Vue file icon
+
+- **Shortcuts for window opacity**
+  - `Ctrl+Alt+PageUp` sets 100% (opaque), `Ctrl+Alt+PageDown` sets 30% (most transparent)
+  - Same as changing and saving it in Settings; kept after restart
+
 ## [0.8.3] - 2026-12-21
 
 ### ✨ Added
@@ -436,7 +448,8 @@ First release.
 
 - Multi-session terminal whose sessions are held by the background service `tetherd`, with notifications, Claude Code integration, SSH remote sessions, a file tree with transfers and Markdown preview, and detachable session windows.
 
-[Unreleased]: https://github.com/tongxin-77/tether/compare/v0.8.3...HEAD
+[Unreleased]: https://github.com/tongxin-77/tether/compare/v0.8.4...HEAD
+[0.8.4]: https://github.com/tongxin-77/tether/releases/tag/v0.8.4
 [0.8.3]: https://github.com/tongxin-77/tether/releases/tag/v0.8.3
 [0.8.2]: https://github.com/tongxin-77/tether/releases/tag/v0.8.2
 [0.8.1]: https://github.com/tongxin-77/tether/releases/tag/v0.8.1

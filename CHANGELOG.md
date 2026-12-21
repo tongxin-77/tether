@@ -4,6 +4,18 @@
 
 ## [未发布]
 
+## [0.8.4] - 2026-12-21
+
+### ✨ 新增
+
+- **`.vue` 文件在应用内编辑器中打开**
+  - 支持 Vue 单文件组件的语法高亮，只读预览与变更 diff 同样高亮
+  - 标签栏与文件树显示 Vue 文件图标
+
+- **窗口透明度快捷键**
+  - `Ctrl+Alt+PageUp` 设为 100%（不透明），`Ctrl+Alt+PageDown` 设为 30%（最透明）
+  - 与在设置里调整并保存相同，重启后保持
+
 ## [0.8.3] - 2026-12-21
 
 ### ✨ 新增
@@ -468,7 +480,8 @@
 - 拖动侧栏会话到主窗口外，成为只含该会话的独立窗口；关闭后回到主窗口。
 - 应用图标。
 
-[未发布]: https://github.com/tongxin-77/tether/compare/v0.8.3...HEAD
+[未发布]: https://github.com/tongxin-77/tether/compare/v0.8.4...HEAD
+[0.8.4]: https://github.com/tongxin-77/tether/releases/tag/v0.8.4
 [0.8.3]: https://github.com/tongxin-77/tether/releases/tag/v0.8.3
 [0.8.2]: https://github.com/tongxin-77/tether/releases/tag/v0.8.2
 [0.8.1]: https://github.com/tongxin-77/tether/releases/tag/v0.8.1
