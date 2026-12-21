@@ -7,7 +7,7 @@ mod link;
 
 use std::{
     collections::{HashMap, HashSet},
-    path::Path,
+    path::{Path, PathBuf},
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -22,7 +22,7 @@ use tokio::{
 use crate::{
     config, image,
     session::{self, Shared, State},
-    ssh,
+    ssh, workspace,
 };
 
 /// 单个网页贴图上传从 imageBegin 起的最长组装时间，超时丢弃
@@ -343,6 +343,20 @@ fn on_down(shared: &Shared, st: &mut State, msg: link::Down) {
                 shared.lock().unwrap().hub.up(msg);
             });
         }
+        // 本地目录浏览（能力 listdir）：启用条件同 createOptions；读目录不持锁
+        link::Down::ListDir { request_id, path } => {
+            if !st.config.hub.allow_takeover {
+                return st.hub.up(link::Up::ListDirResult { request_id, ok: false, reason: Some("disabled".into()), out: None });
+            }
+            let shared = shared.clone();
+            tokio::task::spawn_blocking(move || {
+                let msg = match list_dir(&path, config::home()) {
+                    Ok(out) => link::Up::ListDirResult { request_id, ok: true, reason: None, out: Some(out) },
+                    Err(reason) => link::Up::ListDirResult { request_id, ok: false, reason: Some(reason.into()), out: None },
+                };
+                shared.lock().unwrap().hub.up(msg);
+            });
+        }
         // 变更面板（能力 git）：复用允许接管开关，结果异步回复
         msg @ (link::Down::GitChanges { .. } | link::Down::GitDiff { .. } | link::Down::GitLog { .. } | link::Down::GitShow { .. }) => {
             changes::request(shared, st, msg);
@@ -434,6 +448,51 @@ fn history_items(projects: &Path, cwd: &str, open: &HashSet<String>) -> Vec<link
             bypass: c.summary.bypass,
         })
         .collect()
+}
+
+/// listDirResult 最多返回的子目录数
+const LIST_DIR_MAX: usize = 200;
+
+/// 列本地目录的子目录（listDir）：path 为空串时列 home；只接受绝对路径（相对路径按 not_found）。
+/// 子目录跟随符号链接 / junction 判断，读不了元数据的跳过；按名称不区分大小写排序，最多 LIST_DIR_MAX 个，其余计入 truncated。
+/// 返回的路径去掉 `\\?\` 前缀；已是根时 parent 为 None
+fn list_dir(path: &str, home: Option<PathBuf>) -> Result<link::ListDirOut, &'static str> {
+    let reason = |e: std::io::Error| match e.kind() {
+        std::io::ErrorKind::NotFound => "not_found",
+        std::io::ErrorKind::NotADirectory => "not_dir",
+        std::io::ErrorKind::PermissionDenied => "denied",
+        _ => "io",
+    };
+    let path = if path.is_empty() { home.ok_or("not_found")? } else { PathBuf::from(path) };
+    if !path.is_absolute() {
+        return Err("not_found");
+    }
+    let path = std::fs::canonicalize(&path).map_err(reason)?;
+    if !path.is_dir() {
+        return Err("not_dir");
+    }
+    let mut dirs: Vec<String> = std::fs::read_dir(&path)
+        .map_err(reason)?
+        .filter_map(|e| e.ok())
+        .filter(|e| std::fs::metadata(e.path()).is_ok_and(|m| m.is_dir()))
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    dirs.sort_by_cached_key(|d| d.to_lowercase());
+    let truncated = dirs.len().saturating_sub(LIST_DIR_MAX);
+    dirs.truncate(LIST_DIR_MAX);
+    Ok(link::ListDirOut { path: workspace::display(&path), parent: path.parent().map(workspace::display), dirs, truncated, roots: roots() })
+}
+
+/// 本机的盘符根（GetLogicalDrives，如 `C:\`）
+#[cfg(windows)]
+fn roots() -> Vec<String> {
+    let mask = unsafe { windows_sys::Win32::Storage::FileSystem::GetLogicalDrives() };
+    (0..26u8).filter(|i| mask & (1 << i) != 0).map(|i| format!("{}:\\", (b'A' + i) as char)).collect()
+}
+
+#[cfg(not(windows))]
+fn roots() -> Vec<String> {
+    vec!["/".into()]
 }
 
 /// 网页贴图的前提：本机允许接管、该会话正被 hub 接管、本地会话（SSH 会话不支持）
@@ -815,6 +874,8 @@ mod tests {
         let r = recv(&mut ws).await;
         assert_eq!((r["type"].as_str(), r["ok"].as_bool(), r["reason"].as_str()), (Some("createResult"), Some(false), Some("disabled")));
         assert!(shared.lock().unwrap().sessions.is_empty());
+        send(&mut ws, json!({ "type": "listDir", "requestId": "l1", "path": "" })).await;
+        assert_eq!(recv(&mut ws).await, json!({ "type": "listDirResult", "requestId": "l1", "ok": false, "reason": "disabled" }));
 
         // 新建选项：remote 最近目录带主机当前名称，主机已不存在的剔除
         shared.lock().unwrap().config.hub.allow_takeover = true;
@@ -824,6 +885,11 @@ mod tests {
         assert_eq!(r["home"].as_str(), config::home().map(|h| h.display().to_string()).as_deref());
         assert_eq!(r["recent"], json!([{ "kind": "local", "cwd": r"C:\a" }, { "kind": "remote", "hostId": "h-test", "host": "dev", "cwd": "/srv" }]));
         assert_eq!(r["hosts"][0], json!({ "id": "h-test", "name": "dev" }));
+        send(&mut ws, json!({ "type": "listDir", "requestId": "l2", "path": r"C:\tether-no-such-dir-4f2a" })).await;
+        assert_eq!(recv(&mut ws).await, json!({ "type": "listDirResult", "requestId": "l2", "ok": false, "reason": "not_found" }));
+        send(&mut ws, json!({ "type": "listDir", "requestId": "l3", "path": r"C:\" })).await;
+        let r = recv(&mut ws).await;
+        assert_eq!((r["requestId"].as_str(), r["ok"].as_bool(), r["path"].as_str(), &r["parent"]), (Some("l3"), Some(true), Some(r"C:\"), &Value::Null));
 
         // Claude 历史：没有对话的目录为空列表
         send(&mut ws, json!({ "type": "claudeHistory", "requestId": "c2", "cwd": r"C:\tether-no-such-dir-4f2a" })).await;
@@ -1049,6 +1115,44 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    #[test]
+    fn list_dir_local() {
+        let dir = std::env::temp_dir().join(format!("tether-hub-ls-{}", uuid::Uuid::new_v4()));
+        for d in ["b", "A", "c"] {
+            std::fs::create_dir_all(dir.join(d)).unwrap();
+        }
+        std::fs::write(dir.join("file.txt"), "x").unwrap();
+        let canon = workspace::display(&std::fs::canonicalize(&dir).unwrap());
+
+        // 普通目录：只有子目录、不区分大小写排序；路径无 `\\?\` 前缀与尾部分隔符，parent 为上级
+        let out = list_dir(&format!("{}\\", dir.display()), None).unwrap();
+        assert_eq!((out.path.as_str(), out.dirs.as_slice(), out.truncated), (canon.as_str(), &["A".to_string(), "b".into(), "c".into()][..], 0));
+        assert!(!out.path.starts_with(r"\\?\") && !out.path.ends_with('\\'));
+        assert_eq!(out.parent, Some(workspace::display(&std::fs::canonicalize(std::env::temp_dir()).unwrap())));
+        assert!(out.roots.contains(&r"C:\".to_string()), "{:?}", out.roots);
+
+        // 空路径 → home
+        assert_eq!(list_dir("", Some(dir.clone())).unwrap().path, canon);
+        assert_eq!(list_dir("", None), Err("not_found"));
+        // 不存在 / 文件 / 相对路径
+        assert_eq!(list_dir(&dir.join("nope").display().to_string(), None), Err("not_found"));
+        assert_eq!(list_dir(&dir.join("file.txt").display().to_string(), None), Err("not_dir"));
+        for rel in ["A", r".\A", "..", r"\Windows", "C:"] {
+            assert_eq!(list_dir(rel, None), Err("not_found"), "{rel}");
+        }
+        // 根目录：parent 为 null，保留 `C:\`
+        let root = list_dir(r"C:\", None).unwrap();
+        assert_eq!((root.path.as_str(), root.parent), (r"C:\", None));
+
+        // 超过 200 个截断计数
+        for i in 0..205 {
+            std::fs::create_dir(dir.join("c").join(format!("d{i:03}"))).unwrap();
+        }
+        let out = list_dir(&dir.join("c").display().to_string(), None).unwrap();
+        assert_eq!((out.dirs.len(), out.truncated, out.dirs[0].as_str(), out.dirs[199].as_str()), (200, 5, "d000", "d199"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// 网页贴图：begin → 每块原始 ≤256KB 的 chunk → end
     async fn upload(ws: &mut Ws, id: u32, upload_id: &str, mime: &str, size: usize, data: &[u8]) {
         send(ws, json!({ "type": "imageBegin", "sessionId": id, "uploadId": upload_id, "mime": mime, "size": size })).await;
@@ -1076,7 +1180,7 @@ mod tests {
 
         // 旧 hub：welcome 无 caps → attached 不带 history
         let mut ws = tokio_tungstenite::accept_async(listener.accept().await.unwrap().0).await.unwrap();
-        assert_eq!(recv(&mut ws).await["caps"], json!(["history", "image", "close", "create", "git"]));
+        assert_eq!(recv(&mut ws).await["caps"], json!(["history", "image", "close", "create", "git", "listdir"]));
         send(&mut ws, json!({ "type": "welcome", "proto": 2, "hubVersion": "0.3.0" })).await;
         send(&mut ws, json!({ "type": "attach", "sessionId": id })).await;
         let attached = recv(&mut ws).await;

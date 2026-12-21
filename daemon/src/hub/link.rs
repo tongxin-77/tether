@@ -40,7 +40,7 @@ const BACKOFF_MAX: Duration = Duration::from_secs(60);
 pub const MACHINE_ID_MAX: usize = 64;
 const NAME_MAX: usize = 256;
 /// 本机支持的能力位（hello.caps）：双方都声明的才使用；proto 仍为 2，旧 hub 不回 caps 即视为空集
-pub const CAPS: &[&str] = &["history", "image", "close", "create", "git"];
+pub const CAPS: &[&str] = &["history", "image", "close", "create", "git", "listdir"];
 
 /// 截断到 max 个字符以内（按 UTF-16 码元计，与 hub 端 JavaScript 的字符串长度一致，不切断代理对）
 pub fn truncate_chars(s: &str, max: usize) -> String {
@@ -291,6 +291,15 @@ pub enum Up {
         #[serde(flatten)]
         out: Option<GitShowOut>,
     },
+    /// 本地目录浏览（能力 listdir）；失败时 reason 为 not_found / not_dir / denied / disabled / io
+    ListDirResult {
+        request_id: String,
+        ok: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reason: Option<String>,
+        #[serde(flatten)]
+        out: Option<ListDirOut>,
+    },
 }
 
 /// 工作区：git 仓库根（不是仓库时为启动目录）及其中的会话；SSH 会话另带主机
@@ -345,6 +354,16 @@ pub struct GitShowOut {
     pub files: Vec<proto::git::FileStat>,
     pub diff: String,
     pub truncated: bool,
+}
+
+/// listDirResult：规范化后的绝对路径、上级（已是根为 null）、子目录名（最多 200 个，超出计入 truncated）、盘符根
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ListDirOut {
+    pub path: String,
+    pub parent: Option<String>,
+    pub dirs: Vec<String>,
+    pub truncated: usize,
+    pub roots: Vec<String>,
 }
 
 /// createOptionsResult 的最近目录：remote 带主机 id 与当前显示名
@@ -444,6 +463,8 @@ pub enum Down {
     },
     GitLog { request_id: String, session_id: u32 },
     GitShow { request_id: String, session_id: u32, hash: String },
+    /// 本地目录浏览（能力 listdir）：path 为空串时列用户目录，daemon 回 listDirResult
+    ListDir { request_id: String, path: String },
     #[serde(other)]
     Unknown,
 }
@@ -806,7 +827,8 @@ async fn serve(mut ws: Ws, link: &Link, caps: Vec<String>) -> Failure {
                         | Down::GitChanges { .. }
                         | Down::GitDiff { .. }
                         | Down::GitLog { .. }
-                        | Down::GitShow { .. }),
+                        | Down::GitShow { .. }
+                        | Down::ListDir { .. }),
                     )) => (link.down)(msg),
                     Ok(_) => {}
                     Err(f) => return f,
@@ -922,7 +944,7 @@ mod tests {
         let hello = hello("9f1c".into(), "DEV-PC", "0.4.0");
         assert_eq!(
             serde_json::to_string(&hello).unwrap(),
-            r#"{"type":"hello","proto":2,"machineId":"9f1c","machineName":"DEV-PC","version":"0.4.0","caps":["history","image","close","create","git"]}"#
+            r#"{"type":"hello","proto":2,"machineId":"9f1c","machineName":"DEV-PC","version":"0.4.0","caps":["history","image","close","create","git","listdir"]}"#
         );
         // 旧版 hello（无 caps）解析为空集
         let old: Up = serde_json::from_str(r#"{"type":"hello","proto":2,"machineId":"m","machineName":"n","version":"v"}"#).unwrap();
@@ -1042,6 +1064,20 @@ mod tests {
         );
         let up = Up::GitLogResult { request_id: "r4".into(), ok: false, reason: Some("error".into()), message: Some("x".into()), out: None };
         assert_eq!(serde_json::to_value(up).unwrap(), serde_json::json!({ "type": "gitLogResult", "requestId": "r4", "ok": false, "reason": "error", "message": "x" }));
+    }
+
+    #[test]
+    fn listdir_wire_format() {
+        let d: Down = serde_json::from_str(r#"{"type":"listDir","requestId":"r1","path":""}"#).unwrap();
+        assert_eq!(d, Down::ListDir { request_id: "r1".into(), path: String::new() });
+        let out = ListDirOut { path: r"C:\".into(), parent: None, dirs: vec!["a".into()], truncated: 0, roots: vec![r"C:\".into(), r"D:\".into()] };
+        let up = Up::ListDirResult { request_id: "r1".into(), ok: true, reason: None, out: Some(out) };
+        assert_eq!(
+            serde_json::to_string(&up).unwrap(),
+            r#"{"type":"listDirResult","requestId":"r1","ok":true,"path":"C:\\","parent":null,"dirs":["a"],"truncated":0,"roots":["C:\\","D:\\"]}"#
+        );
+        let up = Up::ListDirResult { request_id: "r2".into(), ok: false, reason: Some("not_dir".into()), out: None };
+        assert_eq!(serde_json::to_string(&up).unwrap(), r#"{"type":"listDirResult","requestId":"r2","ok":false,"reason":"not_dir"}"#);
     }
 
     #[test]
