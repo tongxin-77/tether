@@ -4,6 +4,40 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.8.3] - 2026-12-21
+
+### ✨ Added
+
+- **Browse local folders when creating a session from the hub web page** (requires the matching new tether-hub)
+  - Respects the "Allow takeover" switch; local only, SSH hosts are not supported yet
+
+- **Status bar at the bottom of the editor**
+  - Shows line:column, selection length, encoding, line endings, indentation, language and read-only state
+  - Click line:column to go to a line
+
+- **Code folding, indent guides and git change markers in the editor**
+  - The gutter marks lines added, modified or deleted relative to `HEAD`
+  - Tab / space indentation is detected when a file is opened
+
+### 🔧 Changed
+
+- **Redesigned editor tab bar**
+  - Rectangular tabs in regular weight; the current tab is marked by an accent bar along its bottom edge, clear in light themes too
+  - Tabs show a file type icon, and files with the same name show their parent folder
+  - The × appears only on hover and on the current tab; unsaved files show a dot in the same place
+  - The mouse wheel scrolls tabs horizontally and the current tab scrolls into view; the "Save" button is removed, use `Ctrl+S`
+
+- **Editor appearance**
+  - 13px font, thin caret, clearer current line
+  - Bracket matches, matching text, the current search match and other search matches each have their own highlight
+  - The find bar moves to the top and shows a "N of M" count
+  - The read-only preview also shows line numbers and no longer wraps lines
+
+- **File tree appearance**
+  - 22px rows with indent guides; selection is a full-width bar that differs when the tree has focus
+  - Files show icons by extension
+  - Git status only colors file names; the trailing letters and folder counts are removed
+
 ## [0.8.2] - 2026-12-16
 
 ### ✨ Added
@@ -402,7 +436,8 @@ First release.
 
 - Multi-session terminal whose sessions are held by the background service `tetherd`, with notifications, Claude Code integration, SSH remote sessions, a file tree with transfers and Markdown preview, and detachable session windows.
 
-[Unreleased]: https://github.com/tongxin-77/tether/compare/v0.8.2...HEAD
+[Unreleased]: https://github.com/tongxin-77/tether/compare/v0.8.3...HEAD
+[0.8.3]: https://github.com/tongxin-77/tether/releases/tag/v0.8.3
 [0.8.2]: https://github.com/tongxin-77/tether/releases/tag/v0.8.2
 [0.8.1]: https://github.com/tongxin-77/tether/releases/tag/v0.8.1
 [0.8.0]: https://github.com/tongxin-77/tether/releases/tag/v0.8.0
