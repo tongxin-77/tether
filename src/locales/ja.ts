@@ -293,6 +293,8 @@ const ja: Record<string, string> = {
   "files.open": "開く",
   "files.invalidName": "名前に / または \\ は使用できません",
   "files.confirmDeleteFolder": "フォルダー「{name}」とその中身をすべて削除しますか？この操作は元に戻せません。",
+  "files.deleteN_other": "削除（{n} 項目）",
+  "files.confirmDeleteN_other": "選択した {n} 項目を削除しますか（フォルダーは中身ごと削除）？この操作は元に戻せません。",
   "files.confirmDelete": "「{name}」を削除しますか？この操作は元に戻せません。",
   "files.transfer.open": "{name} を開いています",
   "files.transfer.download": "{name} をダウンロード",

@@ -910,7 +910,7 @@ function menuItems(s: FsSession, t: Tree, row: HTMLElement | undefined, pasteCou
     pasteItem,
     null,
     [tr("files.rename"), () => rename(s, t, path)],
-    [tr("common.delete"), () => remove(s, t, path, !!row.dataset.dir)],
+    [n > 1 ? tn("files.deleteN", n) : tr("common.delete"), () => (n > 1 ? removeSelection(s, t) : remove(s, t, path, !!row.dataset.dir))],
     null,
     copy(path),
   ];
@@ -993,6 +993,24 @@ async function remove(s: FsSession, t: Tree, path: string, folder: boolean) {
   t.expanded.delete(path);
   const dir = parentOf(s, path);
   if (dir !== null) refreshDir(s, t, dir);
+}
+
+/** 删除显示中的全部选中项（一次确认）；祖先也被选中的项随祖先删除，不单独删 */
+async function removeSelection(s: FsSession, t: Tree) {
+  const shown = new Set([...treeEl.querySelectorAll<HTMLElement>(".fs-row")].map((r) => r.dataset.path));
+  const sel = [...t.selected].filter((p) => shown.has(p));
+  const paths = sel.filter((p) => !sel.some((q) => q !== p && (p.startsWith(`${q}\\`) || p.startsWith(`${q}/`))));
+  if (!paths.length) return;
+  if ((await ask(tn("files.confirmDeleteN", sel.length), tr("common.delete"))) === null) return;
+  const dirs = new Set<string>();
+  for (const path of paths) {
+    const r = await call({ type: "fsDelete", reqId: nextId(), sessionId: s.id, path });
+    if (failed(r, "common.delete")) break;
+    t.expanded.delete(path);
+    const dir = parentOf(s, path);
+    if (dir !== null) dirs.add(dir);
+  }
+  for (const dir of dirs) refreshDir(s, t, dir);
 }
 
 /** 本地直接用默认程序 / 默认浏览器打开；远程先下载到临时目录（显示传输进度）再打开 */

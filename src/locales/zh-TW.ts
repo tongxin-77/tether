@@ -293,6 +293,8 @@ const zhTW: Record<string, string> = {
   "files.open": "開啟",
   "files.invalidName": "名稱不能包含 / 或 \\",
   "files.confirmDeleteFolder": "確定刪除資料夾「{name}」及其所有內容？此操作無法復原。",
+  "files.deleteN_other": "刪除（{n} 項）",
+  "files.confirmDeleteN_other": "確定刪除選取的 {n} 項（資料夾連同其全部內容）？此操作無法復原。",
   "files.confirmDelete": "確定刪除「{name}」？此操作無法復原。",
   "files.transfer.open": "開啟 {name}",
   "files.transfer.download": "下載 {name}",

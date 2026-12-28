@@ -294,6 +294,8 @@ const zhCN = {
   "files.open": "打开",
   "files.invalidName": "名称不能包含 / 或 \\",
   "files.confirmDeleteFolder": "确定删除文件夹“{name}”及其全部内容？此操作不可撤销。",
+  "files.deleteN_other": "删除（{n} 项）",
+  "files.confirmDeleteN_other": "确定删除选中的 {n} 项（文件夹连同其全部内容）？此操作不可撤销。",
   "files.confirmDelete": "确定删除“{name}”？此操作不可撤销。",
   "files.transfer.open": "打开 {name}",
   "files.transfer.download": "下载 {name}",
