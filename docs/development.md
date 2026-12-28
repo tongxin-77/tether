@@ -1,12 +1,13 @@
 # 开发与构建
 
-> 从根目录 [README](../README.md) 迁移而来。使用说明见 [usage.md](usage.md)，版本变更见 [CHANGELOG.md](../CHANGELOG.md)。
+> 使用说明见 [usage.md](usage.md)，版本变更见 [CHANGELOG.md](../CHANGELOG.md)，各组件需求与协议见 [frontend-requirements.md](frontend-requirements.md)、[daemon-requirements.md](daemon-requirements.md)，后续计划见 [roadmap.md](roadmap.md)。
 
 ## 架构
 
 - `daemon/`（`tetherd.exe`）：无窗口后台进程，持有全部终端会话（PTY、状态、vt100 屏幕），检测 OSC 9/BEL 并发系统通知。
 - `src-tauri/` + `src/`（`tether.exe`）：GUI 查看器，通过命名管道 `\\.\pipe\tetherd-<用户名>` 接入 daemon；关闭窗口不影响会话。
-- `proto/`：两者共享的管道协议类型（换行分隔 JSON，终端数据 base64）。
+- `proto/`：两者共享的管道协议类型（换行分隔 JSON，终端数据 base64），以及共用的 git 查询、Claude 历史读取、多语言引擎。
+- `tetherd.exe` 的子命令：`hook`（Claude Code hook 回调，一次性连接 daemon 管道）、`mcp`（stdio MCP server，经 `-mcp` 管道转给 daemon）、`--install` / `--uninstall`（见下文）。
 - GUI 启动时连不上 daemon 会自动拉起同目录下的 `tetherd.exe`；点击通知时若 GUI 未运行，daemon 会拉起同目录下的 `tether.exe`。
 
 ## 前置依赖
@@ -53,7 +54,7 @@ cmdkey /generic:tether-updater-signing /user:tether /pass            # 把私钥
 
 ```sh
 tetherd --install     # 写入 HKCU\...\CurrentVersion\Run，并注册通知用的 AppUserModelID
-tetherd --uninstall   # 删除上述注册表项
+tetherd --uninstall   # 删除上述注册表项，并从 ~/.claude.json 移除 Tether 的 MCP 条目
 ```
 
 结果写入 daemon.log。未执行 `--install` 时通知来源会显示为 Windows PowerShell。

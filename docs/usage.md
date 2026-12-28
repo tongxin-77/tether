@@ -17,7 +17,14 @@
 
 ## 外观
 
-**设置 → 外观 → 窗口透明度**（30–100%，默认 100% 即完全不透明）调节窗口背景的不透明度，调低后可透过 Tether 看到桌面和其它窗口（类似 Windows Terminal 的 opacity）。只有背景变半透明：窗口底色、侧栏 / 文件树区域、终端卡片按设置的透明度绘制，终端文字、图标、按钮始终不透明、清晰；设置 / 确认对话框与菜单的不透明度至少 88% 以保证可读。实现上 Tauri 窗口为透明窗口（`transparent: true`，保留系统标题栏），各层底色用带 alpha 的颜色，不使用 `backdrop-filter`（WebView2 内存开销大）。
+**设置 → 外观** 中的语言、主题风格、界面字号、GPU 加速渲染立即生效并记在本机（不随“取消”回退）：
+
+- **语言**：自动（跟随系统）、简体中文、English、繁體中文、日本語。
+- **主题风格**：奶油风1（默认）、极简、奶油风2、毛玻璃、北欧莫兰迪、现代暗色，每种分亮色 / 暗色，侧栏底部的按钮切换亮 / 暗。
+- **界面字号**：相对原始字号整体调小 / 调大；鼠标在终端上时 **Ctrl+滚轮** 调终端字号（作用于全部终端）。
+- **GPU 加速渲染**：终端用 WebGL 渲染，显示异常时可关闭。
+
+**设置 → 外观 → 窗口透明度**（30–100%，默认 100% 即完全不透明）调节窗口背景的不透明度，调低后可透过 Tether 看到桌面和其它窗口（类似 Windows Terminal 的 opacity）。只有背景变半透明：窗口底色、侧栏 / 文件树区域、终端卡片按设置的透明度绘制，终端文字、图标、按钮始终不透明、清晰；设置 / 确认对话框与菜单的不透明度至少 88% 以保证可读。实现上 Tauri 窗口为透明窗口（`transparent: true`，自绘标题栏），各层底色用带 alpha 的颜色，除毛玻璃主题外不使用 `backdrop-filter`（WebView2 内存开销大）。
 
 快捷键 **Ctrl+Alt+PageUp** 把透明度设为 100%（不透明），**Ctrl+Alt+PageDown** 设为 30%（最透明），效果等同于在设置里拖动滑块并保存；终端或编辑器获得焦点时也生效（终端程序收不到这两个组合键），有对话框打开时不响应。
 
@@ -30,7 +37,7 @@
 
 - 旧版的背景图功能已移除：旧配置中的 `background` / `blur` 字段被忽略（此时旧的 `opacity` 是背景图上的面板不透明度，不沿用，窗口恢复为不透明），GUI 启动时删除应用数据目录（`%APPDATA%\com.tether.app\`）下残留的 `background-*` 文件。
 
-透明度为 100% 时外观与默认深色主题完全一致。
+透明度为 100% 时窗口完全不透明。
 
 ## 复制粘贴
 
@@ -59,18 +66,27 @@ GUI 未运行、窗口失去焦点或会话不在前台时，收到通知会弹�
 
 **设置 → Claude Code 集成** 显示状态（未启用 / 已启用 / 需要更新）与 settings.json 路径，点 **启用** / **移除** 并确认后由 daemon 修改 Claude Code 的用户设置文件（`CLAUDE_CONFIG_DIR` 环境变量指定的目录下的 `settings.json`，未设置时为 `%USERPROFILE%\.claude\settings.json`）。
 
-- **写入内容**：在 `hooks` 下为 `SessionStart`、`UserPromptSubmit`、`UserPromptExpansion`、`Notification`、`Stop`、`SubagentStart`、`SubagentStop`、`SessionEnd` 各追加一个匹配组（不写 matcher，即匹配全部），命令为当前运行的 `tetherd.exe` 绝对路径（正斜杠；路径无空格时不加引号，Git Bash 与 PowerShell 均可执行，含空格时加双引号，适用于 Claude Code 默认的 Git Bash）加 ` hook`：
+- **写入内容**：在 `hooks` 下为 `SessionStart`、`UserPromptSubmit`、`UserPromptExpansion`、`Notification`、`Stop`、`StopFailure`、`SubagentStart`、`SubagentStop`、`SessionEnd` 各追加一个匹配组（不写 matcher，即匹配全部），命令为当前运行的 `tetherd.exe` 绝对路径（正斜杠；路径无空格时不加引号，Git Bash 与 PowerShell 均可执行，含空格时加双引号，适用于 Claude Code 默认的 Git Bash）加 ` hook`：
 
   ```json
   { "hooks": { "Stop": [ { "hooks": [ { "type": "command", "command": "C:/Users/me/AppData/Local/tether/tetherd.exe hook", "timeout": 5 } ] } ] } }
   ```
 
-- 写入前备份为同目录 `settings.json.tether-bak-<毫秒时间戳>`；文件不存在时新建，不是合法 JSON 时拒绝修改并报错。其它键与用户自己的 hooks 保持不动（键顺序保留，以 2 空格缩进写回）；重复启用不会产生重复条目（命令含 `tetherd` 与 ` hook` 的条目视为 Tether 的，先删后加，换了安装位置也会更新路径），已是目标状态时不写文件。旧版只写了部分事件（0.4.x 及更早缺 `UserPromptExpansion`，更早的还缺子代理事件），设置中显示 **需要更新**，点 **更新**（即重新启用）补齐。
+- 写入前备份为同目录 `settings.json.tether-bak-<毫秒时间戳>`；文件不存在时新建，不是合法 JSON 时拒绝修改并报错。其它键与用户自己的 hooks 保持不动（键顺序保留，以 2 空格缩进写回）；重复启用不会产生重复条目（命令含 `tetherd` 与 ` hook` 的条目视为 Tether 的，先删后加，换了安装位置也会更新路径），已是目标状态时不写文件。旧版只写了部分事件（0.7.1 及更早缺 `StopFailure`，0.4.x 及更早缺 `UserPromptExpansion`，更早的还缺子代理事件），设置中显示 **需要更新**，点 **更新**（即重新启用）补齐。
 - **移除**：只删除 Tether 的条目，以及因此变空的匹配组 / 事件数组 / `hooks` 对象。
 - **工作方式**：daemon 给每个本地会话设置环境变量 `TETHER_SESSION=<会话 id>`、`TETHER_PIPE=<管道名>`（不含 `\\.\pipe\` 前缀，dev / 安装版各指向自己的 daemon）。Claude Code 触发 hook 时运行 `tetherd hook`：从 stdin 读 hook JSON，经命名管道发一条一次性消息给 daemon 后退出（不占用 GUI 连接），不输出任何内容、退出码恒为 0，daemon 未运行时约 1 秒内放弃；不在 Tether 会话中（无上述环境变量）运行时立即退出。
-- **状态**：侧栏会话第二行与卡片标题行显示 `✳` 标记：`Claude`（已启动）、`思考中`（UserPromptSubmit；以 `/` 开头的斜杠命令不算，自定义命令 / skill 以随后的 UserPromptExpansion 为准）、`等待确认`（需要确认 / 输入的 Notification，橙色，悬停显示消息；在终端中按键作答后回到思考中）、`后台运行中 ×N`（主代理 Stop 时仍有后台任务在运行）、`已完成`（Stop 且没有后台任务）；SessionEnd 或会话退出时清除。自动压缩（SessionStart 的 source 为 compact）不改变状态；`/clear` 等开始新对话后，旧对话迟到的 hook 事件（按 `session_id` 判断）被丢弃。
+- **状态**：侧栏会话第二行与卡片标题行显示 `✳` 标记：`Claude`（已启动）、`思考中`（UserPromptSubmit；以 `/` 开头的斜杠命令不算，自定义命令 / skill 以随后的 UserPromptExpansion 为准）、`等待确认`（需要确认 / 输入的 Notification，橙色，悬停显示消息；在终端中按键作答后回到思考中）、`后台运行中 ×N`（主代理 Stop 时仍有后台任务在运行）、`已完成`（Stop 且没有后台任务）；API 错误结束本轮（StopFailure）时回到 `Claude` 并以错误说明弹通知；SessionEnd 或会话退出时清除。自动压缩（SessionStart 的 source 为 compact）不改变状态；`/clear` 等开始新对话后，旧对话迟到的 hook 事件（按 `session_id` 判断）被丢弃。
 - **后台任务**：主代理 Stop 时按 hook JSON 的 `background_tasks`（子代理、后台 shell、monitor、teammate 等所有未结束的条目；`session_crons` 定时唤醒不计）判断是否仍有后台任务：有则显示 `后台运行中 ×N` 且不通知；`SubagentStop` 只按其 `background_tasks`（父会话视角，不含该子代理自身）刷新计数，不改变状态。后台任务结束后 Claude 被唤起处理结果（经 UserPromptSubmit）转为 `思考中`，直到下一次没有后台任务的 Stop 才显示 `已完成` 并通知。Claude Code 内部代理（`agent_type` 为空，如提示建议）不计。防卡住：Stop 报告没有后台任务时清空子代理登记；不带 `background_tasks` 的旧版 Claude Code 每个 `SubagentStop` 计数减一、最后一个结束后转为 `思考中`；不带 `background_tasks` 的旧版 Claude Code 按 SubagentStart / SubagentStop 登记计数，超过 30 分钟未结束的登记作废；新提示、SessionStart、SessionEnd、会话退出也会重置。
 - **通知**：需要确认 / 输入的 Notification（`permission_prompt`、`elicitation_dialog`、`elicitation_url_dialog`、`agent_needs_input`，以及不带 `notification_type` 的旧版事件；标题 `<会话名> · Claude`，内容为 Claude 的消息）与 Stop（内容“任务已完成”，有后台任务时推迟到全部完成）按与 OSC 9 相同的条件弹系统通知；回复完成后的空闲提醒（`idle_prompt`）不重复通知，其它告知类通知（`agent_completed`、`quota_auto_resume_*`、`plugin_notification` 等）不改状态、不通知。会话有 Claude 状态或 5 秒内收到过 hook 事件时，不再对其 OSC 9 / BEL 弹通知，避免重复；远程会话（hook 无法回到本机 daemon）与未启用集成时仍以 OSC 9 / BEL 为准。
+
+## Tether 工具（MCP）
+
+**设置 → Claude Code 集成 → Tether 工具（MCP）** 开关（默认开，立即生效）由 daemon 把 Tether 注册为 Claude Code 的用户级 MCP server（`.claude.json` 顶层 `mcpServers.tether`，命令为 `tetherd.exe mcp`，经 stdio 与 Claude Code 通信、再经命名管道转给 daemon，不开网络端口）。行内显示状态（已注册 / 未注册 / 路径已过期 / 错误）与 `.claude.json` 路径；关闭时确认后移除该条目（写前备份，其它配置不动）。后台为旧版本时该行禁用，重启后台后可用。
+
+- **工具**（只读或只影响界面，仅本地会话）：`search_text`（工作区全文搜索）、`find_files`（按文件名查找）、`get_workspace_changes`（未提交的 git 变更）、`get_editor_context`（当前打开的文件、光标与选区）、`open_in_editor`（在 Tether 的编辑器中打开文件并定位到行）、`notify_user`（系统通知）。路径一律限制在工作区根目录内。
+- **open_in_editor**：目标是当前会话时立即打开；用户正在看别的会话时，目标会话标为未读，切过去时再打开，不打断当前操作。Tether 窗口未打开时返回错误。
+- Claude Code 默认每次调用 MCP 工具都要确认，可在 `/permissions` 中放行 `mcp__tether__search_text` 等只读工具。
+- 在会话中运行 `claude` 后用 `/mcp` 查看 tether 是否已连接。
 
 ## claude 命令补全
 
@@ -135,13 +151,13 @@ TLS 证书按 Windows 证书库校验：hub 使用企业内部 CA 或自签证�
 - **网页贴图**：在网页终端中粘贴或上传图片（PNG / JPEG / GIF / WebP，不超过 10MB），图片保存到本机 `%TEMP%\tether-img`，其路径作为输入写入会话（不回车），便于 Claude Code 等程序直接引用；超过 24 小时的图片自动删除。仅限本地会话，SSH 会话暂不支持。
 - **网页关闭会话**：在网页中可关闭本机的运行中会话（无需先接管），效果与在本地点关闭相同；同样需要勾选「允许 hub 远程接管本机会话」。
 
-## SSH 远程会话
-
-**会话列表操作**：
+## 会话列表
 
 - **右键会话 → 从此目录新建**：在该会话的启动目录新建会话（daemon 不跟踪 `cd`，取的是启动目录）；远程会话用同一主机、同一目录。
 - **拖出为独立窗口**：按住侧栏会话项拖到主窗口外松开，在松开处为该会话打开独立窗口，只显示终端与标题行（会话名、shell、Claude 状态），复制粘贴 / 图片粘贴 / 表格单元格选择 / 文件链接 / 联想补全与主窗口一致；该会话从主窗口列表移除。关闭独立窗口不结束会话，会话回到主窗口列表；会话被关闭或进程退出时独立窗口自动关闭。已退出的会话不能拖出。关闭主窗口即退出 GUI（连同独立窗口），不跨重启保持：下次打开所有会话都在主窗口。
   - 实现：所有窗口共用主窗口建立的一条 daemon 连接（daemon 只接受一个 GUI 连接），daemon 消息广播给所有窗口，各窗口按会话 id 过滤；交互提示、错误提示、设置由主窗口处理。daemon 只记一份“激活会话 + 窗口焦点”，由获得焦点的窗口上报，失焦延迟上报并在另一个窗口获得焦点时取消，避免互相覆盖。
+
+## SSH 远程会话
 
 点击侧栏 **＋ 新建会话** 弹出菜单：`本地` 先选目录再新建（也可用文件树的“在此目录新建会话”）；点击某台主机直接连接，不再询问任何信息，daemon 在后台连接并在远程 home 目录打开 shell。用户名、端口等连接参数统一在 **设置 → 主机** 中维护（`~/.ssh/config` 中未写 `User` 的主机和设置中新增主机均默认 `root`）。远程会话与本地会话走同一套模型（状态、屏幕快照、OSC 9/BEL 通知、关闭窗口后会话保留），侧边栏名称前显示主机标签。
 
@@ -155,15 +171,6 @@ TLS 证书按 Windows 证书库校验：hub 使用企业内部 CA 或自签证�
   - **在设置中保存密码**：主机编辑框认证方式选“密码”时可直接输入密码（`type=password`、关闭自动填充），并显示“密码：已保存 / 未保存”（由 daemon 查询凭据管理器得出，只下发主机 id，不下发密码）；留空不修改已保存的密码，**清除已保存密码** 删除之。与其它主机改动一样，点设置面板的 **保存** 才生效，取消则丢弃。密码经独立消息 `SetHostPassword` 发给 daemon 只存凭据管理器，不进 `config.json`、不写日志（协议中为 `Secret` 类型，Debug 输出不含内容）。保存设置时 daemon 按主机 id 比对新旧主机列表：用户名 / 主机 / 端口变化则把密码迁到新账户（新账户已有密码不覆盖），删除主机则删除其密码；旧账户仍被其它主机使用时保留。认证方式改为密钥不删除密码（密钥失败回退密码时仍会用到），需要时点清除。ssh config 主机编辑覆盖项同样适用；**恢复默认** 本身不动密码，只有账户随之变化时才迁移到恢复后的账户。
 - **主机指纹**：按 `~/.ssh/known_hosts` 校验（非 22 端口条目格式为 `[host]:port`）。未知主机弹窗显示 SHA256 指纹，确认信任后追加到 known_hosts；与记录不一致时直接拒绝连接并报错，需自行核实后手动删除 known_hosts 中的旧条目。
 - 需要输入密码 / 口令 / 确认指纹但没有打开的 Tether 窗口时，连接直接失败；弹窗 2 分钟未响应视为取消。
-
-### Tether 工具（MCP）
-
-**设置 → Claude Code 集成 → Tether 工具（MCP）** 开关（默认开，立即生效）由 daemon 把 Tether 注册为 Claude Code 的用户级 MCP server（`.claude.json` 顶层 `mcpServers.tether`，命令为 `tetherd.exe mcp`，经 stdio 与 Claude Code 通信、再经命名管道转给 daemon，不开网络端口）。行内显示状态（已注册 / 未注册 / 路径已过期 / 错误）与 `.claude.json` 路径；关闭时确认后移除该条目（写前备份，其它配置不动）。后台为旧版本时该行禁用，重启后台后可用。
-
-- **工具**（只读或只影响界面，仅本地会话）：`search_text`（工作区全文搜索）、`find_files`（按文件名查找）、`get_workspace_changes`（未提交的 git 变更）、`get_editor_context`（当前打开的文件、光标与选区）、`open_in_editor`（在 Tether 的编辑器中打开文件并定位到行）、`notify_user`（系统通知）。路径一律限制在工作区根目录内。
-- **open_in_editor**：目标是当前会话时立即打开；用户正在看别的会话时，目标会话标为未读，切过去时再打开，不打断当前操作。Tether 窗口未打开时返回错误。
-- Claude Code 默认每次调用 MCP 工具都要确认，可在 `/permissions` 中放行 `mcp__tether__search_text` 等只读工具。
-- 在会话中运行 `claude` 后用 `/mcp` 查看 tether 是否已连接。
 
 ## 工作区搜索
 

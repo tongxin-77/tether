@@ -1,123 +1,51 @@
 # Tether 前端（GUI）需求文档
 
-> 组件：`tether.exe`，Tauri 2 + TypeScript + xterm.js（`src/` + `src-tauri/`）
-> 相关文档：[后台服务 daemon](daemon-requirements.md) · [管理服务器 hub](https://github.com/tongxin-77/tether-hub/blob/main/docs/requirements.md) · [索引](README.md)
+> 组件：`tether.exe`，Tauri 2 + TypeScript + xterm.js + CodeMirror 6（`src/` + `src-tauri/`）
+> 相关文档：[后台服务 daemon](daemon-requirements.md) · [管理服务器 hub](https://github.com/tongxin-77/tether-hub/blob/main/docs/requirements.md) · [使用说明](usage.md) · [路线与设计](roadmap.md) · [索引](README.md)
+>
+> 各功能的行为以 [usage.md](usage.md) 为准，本文只记职责边界、模块分布、非功能约束、接口与待定项。
 
 ## 1. 背景与目标
 
-Tether 是面向个人的轻量 Windows 多会话终端，最初为运行 Claude Code 而做，现可运行任意 shell。会话由常驻后台进程 `tetherd` 持有，GUI 只是**查看器**：关闭窗口不结束会话，需要时（如点击系统通知）再被唤起。
+Tether 是面向个人的 Windows 多会话终端，为同时运行多个 Claude Code 等 Agent 会话而做，也可运行任意 shell。会话由常驻后台进程 `tetherd` 持有，GUI 只是**查看器**：关闭窗口不结束会话，需要时（如点击系统通知）再被唤起。后续方向见 [roadmap.md](roadmap.md)。
 
 目标：
 
-- 在一个窗口内管理多个本地 / SSH 远程会话，切换、重命名、关闭直观。
-- 终端体验接近 Windows Terminal（颜色、复制粘贴），并对 Claude Code 有一等支持（状态、通知、命令补全、图片粘贴）。
+- 在一个窗口内管理多个本地 / SSH 远程会话，按工作区分组，切换、重命名、关闭直观。
+- 终端体验接近 Windows Terminal（颜色、复制粘贴），对 Claude Code 有一等支持（状态、通知、命令补全、图片粘贴、恢复对话、MCP）。
+- 看住 Agent 的改动：文件树 git 标注、变更面板与 diff 标签、编辑器、工作区搜索。
 - 资源占用可控：GUI 不常驻也不影响会话；外观效果不以大量内存为代价。
 - 尽量少让用户维护配置：连接、新建会话时除必要输入外不额外询问。
 
 ## 2. 范围 / 非目标
 
-**范围**：会话侧栏与终端视图、新建会话入口、文件树（本地 + SFTP）、Markdown / HTML 预览、设置面板（shell、主机、外观、通知提示音、Claude Code 集成）、交互提示弹窗（密码 / 口令 / 指纹）、单实例与通知唤起。
-
 **非目标**：
 
-- 不持有任何会话状态或 PTY（全部在 daemon）；不直接读写 `config.json`、`~/.ssh/*`、凭据管理器、`~/.claude/settings.json`（均经 daemon）。
-- 不做分屏 / 标签页内多窗格；不做多窗口。
-- 不做远程文件在线编辑回传；不做传输取消（见待定项）。
-- 不引入 React 等 UI 框架（Lobe UI 风格仅以 CSS token 移植）。
+- 不持有任何会话状态或 PTY（全部在 daemon）；不直接读写 `config.json`、`~/.ssh/*`、凭据管理器、`~/.claude/settings.json`、`.claude.json`（均经 daemon）。例外：「恢复 Claude 对话」由 `src-tauri` 只读 `~/.claude/projects`。
+- 不做通用 IDE（见 [roadmap §5](roadmap.md#5-已做决定)）。
+- 用默认程序打开的远程文件编辑后不回传（应用内编辑器保存可写回远程）；不做传输取消（见待定项）。
+- 不引入 React 等 UI 框架。
 - 非 Windows 平台。
 
-## 3. 功能需求
+## 3. 模块分布
 
-### 3.1 进程与连接
+| 区域 | 主要源码 | 用法 |
+|------|----------|------|
+| 进程、单实例、命令行新建会话、剪贴板文件读取 | `src-tauri/src/lib.rs` | [命令行新建会话](usage.md#命令行新建会话) |
+| 与 daemon 的消息类型 | `src/protocol.ts`（对应 `proto/src/lib.rs`） | — |
+| 侧栏会话列表、工作区分组、拖出独立窗口 | `src/components/sessions.ts`、`src/workspace.ts` | [会话列表](usage.md#会话列表) |
+| 终端、复制粘贴、表格单元格选择、文件链接、命令补全 | `src/components/terminal.ts`、`src/term-keys.ts`、`src/table-select.ts`、`src/file-links.ts`、`src/claude-complete.ts` | [复制粘贴](usage.md#复制粘贴)、[claude 命令补全](usage.md#claude-命令补全) |
+| 卡片头、分支菜单、提交历史 | `src/components/card-head.ts`、`src/git-panel.ts` | — |
+| 标签页、编辑器、Markdown 预览、diff | `src/preview.ts`、`src/editor.ts`、`src/markdown.ts`、`src/diff-view.ts`、`src/syntax.ts` | [文件树](usage.md#文件树) |
+| 文件树、git 标注 | `src/files.ts`、`src/file-changes.ts`、`src/file-icon.ts` | [文件树](usage.md#文件树) |
+| 变更面板 | `src/components/changes.ts`、`src/changes-refresher.ts`、`src/git-source.ts` | [文件树 · 变更 diff](usage.md#文件树) |
+| 工作区搜索 | `src/components/goto-file.ts`、`src/components/find-in-files.ts`、`src/search-client.ts` | [工作区搜索](usage.md#工作区搜索) |
+| 设置、主机、hub、更新 | `src/components/settings.ts`、`src/hub.ts`、`src/updater.ts` | [设置](usage.md#设置)、[连接管理服务器](usage.md#连接管理服务器)、[更新](usage.md#更新) |
+| SSH 交互提示 | `src/prompt.ts` | [SSH 远程会话](usage.md#ssh-远程会话) |
+| 主机信息状态条 | `src/host-info.ts` | [主机信息](usage.md#主机信息) |
+| 主题、透明度、多语言 | `src/themes.ts`、`src/theme-utils.ts`、`src/i18n.ts`、`src/locales/` | [外观](usage.md#外观) |
 
-| 编号 | 需求 | 验收标准 | 状态 |
-|------|------|----------|------|
-| F-1.1 | GUI 通过命名管道接入 daemon；连不上时自动拉起同目录 `tetherd.exe` 并重试 | daemon 未运行时启动 GUI，数秒内连上并显示会话列表；失败时提示“无法连接后台进程” | 已实现 |
-| F-1.2 | 单实例：再次启动 `tether.exe` 立即退出，已有窗口还原并前置；携带 `--session <id>` 时切到该会话 | 连续双击两次快捷方式只有一个窗口；点击通知拉起时定位到对应会话 | 已实现 |
-| F-1.2a | 命令行新建会话：`tether.exe --new --cwd <dir> [--name] [--resume <id> \| -- <命令>]`，运行中经单实例转给主窗口、未运行时冷启动，均经 GUI 已有连接发 `Create`（带 name / resume / command），新会话前置并切换；参数有误 stderr + 退出码 2 | 运行中 / 未运行两种情况下均打开新会话；`--resume` 带上原权限模式；含空格、中文的目录可用 | 已实现未实测 |
-| F-1.3 | 关闭窗口不影响会话；重新打开后由 daemon 快照恢复各会话画面 | 关窗后再开，会话仍在、画面与关窗前一致（仅当前屏，不含回滚历史，见待定项） | 已实现 |
-| F-1.4 | 向 daemon 上报当前激活会话与窗口焦点，用于决定是否弹系统通知 | 窗口在前台且会话激活时不弹通知；失焦 / 切到其它会话时弹出 | 已实现 |
-| F-1.5 | dev 与安装版隔离：debug 构建 identifier 为 `com.tether.app.dev`、标题 “Tether (dev)”，应用数据、WebView2 数据、单实例键独立 | dev 与安装版可同时运行、互不影响 | 已实现 |
-
-### 3.2 会话管理
-
-| 编号 | 需求 | 验收标准 | 状态 |
-|------|------|----------|------|
-| F-2.1 | 左侧会话侧栏：两行条目（状态点 + 主机标签 + 名称 / Claude 状态 + 目录），状态 running / waiting / exited | 状态变化实时反映；远程会话显示主机标签 | 已实现 |
-| F-2.2 | “＋ 新建会话”菜单：`本地` 先选目录再新建；点击某台主机直接连接，不再询问任何信息 | 选择主机后无表单弹出，仅在需要密码 / 指纹时弹窗 | 已实现 |
-| F-2.3 | 关闭确认：未退出的会话关闭前确认，已退出的直接关闭 | 运行中会话点 × 弹出确认；exited 会话直接移除 | 已实现 |
-| F-2.4 | 会话重命名 | 改名后侧栏与卡片标题同步，重开 GUI 后保留（daemon 生命周期内） | 已实现 |
-| F-2.5 | 空状态显示“最近关闭”（最多 10 条，同目录去重，含远程）：点击在该目录新建，悬停 × 删除；远程主机已不存在的置灰 | 关闭会话后出现在列表；同目录只一条；超过 10 条丢弃最旧 | 已实现 |
-| F-2.6 | 不自动启动 `claude`，新会话只启动 shell | 新会话停在 shell 提示符 | 已实现 |
-
-### 3.3 终端
-
-| 编号 | 需求 | 验收标准 | 状态 |
-|------|------|----------|------|
-| F-3.1 | xterm.js 渲染，真彩色正确（daemon 设置 `TERM=xterm-256color`、`COLORTERM=truecolor`） | Claude Code、`ls --color` 等颜色与 Windows Terminal 一致 | 已实现 |
-| F-3.2 | 选择即复制：拖选、双击选词（Windows 路径、URL 整体选中）、三击选行，松开即复制并提示“已复制” | 三种选择方式均自动进入剪贴板 | 已实现 |
-| F-3.3 | Ctrl+C 有选区时复制并清除选区、无选区时发送中断；Ctrl+Shift+C 只复制 | 有选区按 Ctrl+C 不中断程序 | 已实现 |
-| F-3.4 | Ctrl+V / Ctrl+Shift+V / 右键粘贴（右键无菜单），走 bracketed paste；剪贴板无文本时 Ctrl+V 发送原始 `\x16` | PowerShell 7 多行粘贴不逐行执行；Claude Code 中可粘贴截图 | 已实现 |
-| F-3.5 | 剪贴板经 Tauri clipboard 插件读写，不触发 WebView2 权限询问 | 粘贴无权限弹窗 | 已实现 |
-| F-3.6 | `claude` 命令补全弹层：静态候选（按 `claude --help` 整理）+ 部分参数取值；仅刚打字 1.5 秒内弹出；↑↓ 选择、Tab 补全、Esc 关闭，Enter 不拦截；本地 / 远程通用 | 输入 `claude --re` 弹出候选；弹层未显示时方向键照常交给 shell | 已实现 |
-
-**已知限制**：Windows PowerShell 5.1 自带 PSReadLine 2.0 不支持 bracketed paste，多行粘贴会逐行执行；补全只识别光标所在物理行，命令折行后不再识别。
-
-### 3.4 通知与 Claude Code 状态展示
-
-| 编号 | 需求 | 验收标准 | 状态 |
-|------|------|----------|------|
-| F-4.1 | 收到通知的会话在侧栏显示提示圈（waiting） | OSC 9 / BEL / Claude Notification 后提示圈出现，切到该会话后消失 | 已实现 |
-| F-4.2 | 侧栏第二行与卡片标题显示 `✳` Claude 状态：Claude / 思考中 / 等待确认（橙色，悬停显示消息）/ 后台运行中 ×N / 已完成 | 状态随 hook 事件切换；SessionEnd 或会话退出后清除 | 已实现 |
-| F-4.3 | 收到 daemon 的 Activate 时聚焦窗口并切到该会话（点击 toast 场景） | 点击仍在屏幕上的通知，GUI 前置并定位会话 | 已实现 |
-
-系统通知本身由 daemon 弹出，见 [daemon §3.3](daemon-requirements.md#33-通知)。
-
-### 3.5 文件树
-
-| 编号 | 需求 | 验收标准 | 状态 |
-|------|------|----------|------|
-| F-5.1 | 终端右侧显示当前激活会话的目录：本地读磁盘，远程走同连接 SFTP；可收起，状态记 localStorage | 切换会话文件树随之切换；远程不额外建 SSH 连接 | 已实现 |
-| F-5.2 | 根目录固定为会话启动目录（不跟随 `cd`）；↑ 上一级、双击进入；本地盘符根再上一级显示盘符列表；每会话记住浏览位置；懒加载 + 刷新 | 在 shell 中 `cd` 不改变文件树根 | 已实现 |
-| F-5.3 | 右键：新建文件夹 / 文件、重命名、删除（文件夹递归，先确认）、打开、下载到…、复制路径、刷新；文件夹上“在此目录新建会话”（远程 → 同主机远程会话） | 各操作成功后列表刷新；删除前有确认 | 已实现 |
-| F-5.4 | 打开：本地用默认程序；远程先下载到 `%TEMP%\tether\<user@host_port>\…` 再打开（每次覆盖，编辑不回传） | 双击远程文件能用本地程序打开 | 已实现 |
-| F-5.5 | Markdown 应用内预览：GFM、DOMPurify 净化、不加载任何图片（只显示 alt）、http(s) 链接用默认浏览器打开、锚点内跳、>2 MB 不预览；Esc / × / 切换会话关闭 | 含 `<script>` 或图片的 md 预览不执行脚本、不发起图片请求 | 已实现 |
-| F-5.6 | HTML 用默认浏览器打开（取 https 协议默认程序，取不到回退默认程序）；远程 html 先下载（不含相对资源） | 双击 `.html` 在浏览器而非编辑器中打开 | 已实现未实测 |
-| F-5.7 | 上传：从资源管理器拖入（落在文件夹 / 文件所在夹 / 空白处当前目录）；下载：右键选本地目录；同名文件覆盖、文件夹合并；底部显示进度 | 拖入文件夹后远程出现完整目录树，进度条走完 | 已实现 |
-| F-5.8 | 远程符号链接斜体显示，展开时按目录尝试，失败当作文件；删除只删链接 | 指向目录的链接可展开 | 已实现未实测 |
-| F-5.9 | 多选：Ctrl+单击增减、Shift+单击同目录连选；跨会话复制粘贴：Ctrl+C / Ctrl+V（仅文件树获得焦点时）或右键“复制 / 粘贴（N 项）”，目标同拖入；内部剪贴板按位置（本地 / hostId）+ 绝对路径记录，不改动系统剪贴板；完成后刷新目标目录 | 本地 ↔ 远程、远程 ↔ 远程（同主机 / 不同连接）、本地 → 本地均可粘贴，源会话关闭后仍可粘贴；终端 Ctrl+C / V 不受影响 | 已实现 |
-| F-5.10 | 资源管理器复制的文件（CF_HDROP，Tauri 命令读取）在文件树 Ctrl+V 上传；内部剪贴板为空或复制后系统剪贴板序号变化时优先 | 资源管理器复制后在文件树粘贴即上传 | 已实现未实测 |
-| F-5.11 | 粘贴同名冲突逐项询问 覆盖 / 跳过 / 都保留（可应用到其余同名项，Esc 取消）；文件夹覆盖 = 合并、内部同名文件直接覆盖；粘贴回源目录自动改名 `name (1)` | 各选项结果正确；同目录粘贴不弹窗 | 已实现 |
-
-### 3.6 设置
-
-| 编号 | 需求 | 验收标准 | 状态 |
-|------|------|----------|------|
-| F-6.1 | 齿轮进入设置；shell 下拉框由 daemon 现场探测，默认“自动（PowerShell 7 优先）”；手写的未知命令行单独列出并保持选中 | 只影响之后新建的会话 | 已实现 |
-| F-6.2 | 未检测到 PowerShell 7 时显示安装提示条（安装 / 不再提示，后者记 localStorage）；“安装”新建本地会话运行 `winget install --id Microsoft.PowerShell -e --source winget`，结束后重新探测，装好提示条消失 | 安装完成后无需重启 daemon，提示条消失、新会话用 pwsh | 已实现 |
-| F-6.3 | 主机管理：新增 / 编辑 / 删除 Tether 主机；`~/.ssh/config` 主机只读导入并可“编辑”为覆盖项、“恢复默认”删除覆盖项；默认用户 `root` | 编辑 ssh config 主机后 `~/.ssh/config` 文件不变 | 已实现 |
-| F-6.3a | 主机编辑框保存密码：认证为密码时显示密码输入框（`type=password`、`autocomplete=off`），状态“密码：已保存 / 未保存”，留空不改、“清除已保存密码”删除；改动随设置“保存”提交（setConfig 之后发 `setHostPassword`），取消丢弃；密码不回传 GUI、对话框关闭即清空输入框 | 保存后凭据管理器出现 `user@host:port` 条目，config.json 中无密码 | 已实现 |
-| F-6.4 | Claude Code 集成：显示状态（未启用 / 已启用 / 需要更新，后者“启用”按钮显示为“更新”）与 settings.json 路径，“启用 / 移除”需确认后由 daemon 执行 | 未点击启用前绝不改动 `~/.claude/settings.json` | 已实现 |
-| F-6.5 | 设置保存 / 取消（Esc）语义：未保存的草稿不生效 | 取消后外观与配置恢复原样 | 已实现 |
-| F-6.7 | 管理服务器分组：启用开关、服务器地址（保存 / 测试前前端校验，规则同 daemon）、token（`type=password`，已保存时留空不改，“清除 token”；随设置“保存”在 setConfig 之后发 `setHubToken`，不回传 GUI、关闭对话框即清空）、「允许明文连接（仅限局域网调试）」、「允许 hub 远程接管本机会话」（`hub.allowTakeover`，附风险说明）、「测试连接」与结果条、当前连接状态（daemon 推送）；旧 daemon（Config 无 `hubTokenSaved`）时分组置灰提示重启后台，测试 15 s 无回复同样提示 | 填写地址并测试得到明确的成功或失败原因；关闭开关保存后 daemon 断开 hub | 已实现未实测 |
-| F-6.8 | hub 接管提示：`SessionInfo.takenOver` 为真时侧栏该会话显示「hub 接管中」标签；当前会话被接管时终端区上方显示提示条（warn 样式）与「收回」按钮，点后发 `hubReclaim`，daemon 推送 Sessions 后标签与提示条消失 | 收回后 hub 输入无效；两套主题下样式正常 | 已实现未实测 |
-| F-6.6 | 通知：“提示音”复选框（`config.sound`，随设置保存）与“试听”按钮（发 `playSound`，不受复选框影响） | 关闭并保存后系统通知无声；试听立即播放 | 已实现 |
-
-### 3.7 外观
-
-| 编号 | 需求 | 验收标准 | 状态 |
-|------|------|----------|------|
-| F-7.1 | 窗口透明度：Tauri 透明窗口（`transparent: true`，保留系统标题栏），窗口底色 / 侧栏与文件树区域 / 终端卡片（xterm 主题背景透明、`allowTransparency`）的底色带 alpha；文字、图标、按钮保持不透明；**禁止 `backdrop-filter`** | 调低后可透过窗口看到桌面，文字清晰；GUI 内存与不透明时基本持平 | 已实现 |
-| F-7.2 | 窗口透明度 30–100%（默认 100，完全不透明）滑块实时预览，取消恢复、保存持久化 `appearance.opacity`；对话框 / 菜单不透明度至少 88% | 拖动滑块即时可见；100% 时与原默认深色主题完全一致 | 已实现 |
-| F-7.3 | 旧版背景图功能移除：旧配置的 `background` / `blur` 忽略（旧 opacity 不沿用）；GUI 启动时删除应用数据目录下残留的 `background-*` 文件 | 旧 config.json 正常加载；应用数据目录不残留背景文件 | 已实现 |
-| F-7.4 | 视觉参照 Lobe UI 暗色主题，仅移植 CSS token；浮动卡片布局（终端为圆角卡片、两行会话条目、齿轮设置） | 无新增 npm 依赖 | 已实现 |
-
-### 3.8 交互提示
-
-| 编号 | 需求 | 验收标准 | 状态 |
-|------|------|----------|------|
-| F-8.1 | 按队列显示 daemon 的 Prompt：输入密码（可勾选保存）/ 私钥口令 / 确认主机指纹（显示 SHA256） | 多个提示依次出现；取消即连接失败 | 已实现 |
-| F-8.2 | 指纹不一致时只显示错误，不提供“仍然继续” | 修改 known_hosts 中指纹后连接被拒并报错 | 已实现未实测 |
+**已知限制**：Windows PowerShell 5.1 自带 PSReadLine 2.0 不支持 bracketed paste，多行粘贴会逐行执行；`claude` 补全只识别光标所在物理行，命令折行后不再识别。
 
 ## 4. 非功能需求
 
@@ -127,34 +55,37 @@ Tether 是面向个人的轻量 Windows 多会话终端，最初为运行 Claude
 |------|-------------|
 | GUI 私有内存 | 基线约 160–175 MB（WebView2 主导），3 个会话约 194 MB |
 | 空闲 CPU | < 0.5% |
-| 窗口透明开销 | 半透明与不透明内存基本持平；不得采用 `backdrop-filter`（约 +95 MB） |
-| 安装包 | 单个 NSIS 约 3 MB（含 daemon） |
+| 窗口透明开销 | 半透明与不透明内存基本持平；除毛玻璃主题外不使用 `backdrop-filter`（约 +95 MB） |
+| 语言包 | 按需加载，不增大首屏 chunk |
+| 后台标签 | 不可见的文档 / diff 标签释放渲染内容 |
 
 ### 4.2 安全
 
 - Markdown 输出必须经 DOMPurify 净化，且不加载任何图片（防跟踪 / 外联）。
 - 外链仅允许 http(s)，由 daemon 校验后用默认浏览器打开。
 - 不启用 Tauri asset 协议。
-- 密码只在提示弹窗中经管道一次性传给 daemon，GUI 不持久化。
+- 密码只在提示弹窗或主机编辑框中经管道一次性传给 daemon，GUI 不持久化、不回显。
 
 ### 4.3 兼容性
 
 - Windows 10/11 x64，依赖 WebView2。
-- 字体 Cascadia Mono → Consolas 回退。
-- 管道协议与 daemon 同版本打包，不要求跨版本兼容（安装 / 升级会同时替换两者）。
+- 界面字体 Nunito、等宽字体 JetBrains Mono（经 @fontsource 随包内置，许可证见 [licenses/](licenses/)），回退 Cascadia Mono / Consolas / 微软雅黑。
+- 更新时只替换 GUI、旧 daemon 继续运行，新 GUI 须兼容上一版 daemon；版本策略见 [daemon §4](daemon-requirements.md#4-接口gui--daemon-管道协议)。
 
 ## 5. 接口
 
 - **GUI ↔ daemon**：命名管道 `\\.\pipe\tetherd-<用户名>`（dev：`tetherd-dev-<用户名>`），换行分隔 JSON，终端数据 base64。消息定义见 [daemon §4](daemon-requirements.md#4-接口gui--daemon-管道协议)。
-- **daemon 同时只服务一个 GUI 连接**：新 GUI 连接顶替旧连接（单实例保证正常情况下只有一个）。
+- **daemon 同时只服务一个 GUI 连接**：新 GUI 连接顶替旧连接。独立窗口共用主窗口建立的这一条连接，daemon 消息广播给所有窗口，各窗口按会话 id 过滤。
+- **MCP**：GUI 把各会话的编辑器状态以 `EditorContext` 上报给 daemon（防抖 300 ms），供 `get_editor_context` 使用；`open_in_editor` 由 daemon 推送 `OpenInEditor` 给 GUI。GUI 不直接对外暴露接口。
 - **hub 连接**：设置中的「管理服务器」分组只编辑设置与显示状态，连接由 daemon 发起，见 [daemon §3.7](daemon-requirements.md#37-hub-客户端第二阶段)。
-- **hub 接管提示**：见 F-6.8 与 [hub §3.3](https://github.com/tongxin-77/tether-hub/blob/main/docs/requirements.md#33-远程接管)。
+- **hub 接管提示**：`SessionInfo.takenOver` 为真时侧栏显示「hub 接管中」标签，当前会话被接管时终端上方显示提示条与「收回」按钮（发 `HubReclaim`）；协议见 [hub §3.3](https://github.com/tongxin-77/tether-hub/blob/main/docs/requirements.md#33-远程接管)。
 
 ## 6. 待定项
 
-1. 重连后只恢复当前屏（daemon vt100 无回滚缓冲），是否需要保留滚动历史？代价是 daemon 内存。
+1. 重连后只恢复当前屏（daemon 的历史缓冲只发给 hub），是否在 GUI 重连时也带历史（见 [roadmap §3.2](roadmap.md#32-提问导航)）。
 2. 传输不支持取消，大文件传输期间无法中止。
-3. 远程打开的文件编辑后不回传，是否需要“监视并上传”。
+3. 用默认程序打开的远程文件编辑后不回传，是否需要“监视并上传”。
 4. `claude` 补全为静态列表（对应 Claude Code 2.1.322），版本升级需手动同步。
 5. 按会话禁止接管（hub H-3.4 待定项）未实现，目前只有按机器的开关。
-6. 标为“已实现未实测”的条目需在真实环境补测。
+6. 以下尚缺真实环境验证：命令行新建会话、远程符号链接展开、资源管理器复制文件后在文件树粘贴（CF_HDROP）、hub 设置分组与接管提示、主机指纹不一致时拒绝连接。
+7. 4.1 的内存数据未随编辑器、语言包等后续功能复测。
