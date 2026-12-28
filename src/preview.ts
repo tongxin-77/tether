@@ -1,6 +1,7 @@
 // 文件预览 / 编辑面板：覆盖在终端区域上方，以标签页组织（终端标签不可关闭 + 每个打开的文档一个标签），关掉全部文档后回到原终端。Markdown 默认渲染预览、可切到源码编辑；
 // 其余文本类文件直接进编辑器（CodeMirror，首次编辑时才加载），过大或编码无法识别时只读预览
 // 变更面板打开的 diff 也是一种标签（DiffDoc）：后台时同样释放渲染 DOM，未提交的 diff 随 store.changes 刷新
+// 其它组件自带 DOM 的视图（ViewDoc，如提交历史）也作为标签：切走时只隐藏、保留状态，关闭时交还给该组件清理
 // 大文件分段：每段一个 .pv-sec（content-visibility: auto），屏外段落跳过布局与绘制；DOM 仍完整，原生查找与复制不受影响
 import type { Editor } from "./editor";
 import { diffEl } from "./diff-view";
@@ -12,9 +13,10 @@ import { type CodeLang, type EditorLang, type TextChunk, chunkLines, isCodeLang,
 import type { Reveal } from "./search-utils";
 import { t, tn } from "./i18n";
 import { type Component, type Ctx, html } from "./ui/component";
+import type { MenuItem } from "./ui/dialogs";
 import { overlay } from "./ui/layout";
 import type { AppState } from "./ui/store";
-import { icon } from "./icons";
+import { type IconName, icon } from "./icons";
 
 interface Deps {
   /** 用默认浏览器打开 http(s) 链接（走 daemon） */
@@ -25,6 +27,7 @@ interface Deps {
   ask: (message: string, ok: string) => Promise<string | null>;
   /** 当前文档、光标或选区变化（app 防抖后上报编辑器上下文） */
   context: () => void;
+  showMenu: (x: number, y: number, items: MenuItem[]) => void;
 }
 
 /** 面板中打开的文件；读写细节（会话、编码、mtime）由 files.ts 的闭包持有 */
@@ -66,11 +69,32 @@ export interface DiffDoc {
   ws?: string;
 }
 
+/** 视图标签：内容 DOM 由打开方持有并渲染，面板只负责挂载与显隐；key 相同的只开一个 */
+export interface ViewDoc {
+  key: string;
+  icon: IconName;
+  /** 标签名、名后的附注（如分支名）与悬停提示；改动后调 updateView 刷新 */
+  name: string;
+  sub: string;
+  tip: string;
+  el: HTMLElement;
+  /** 切到该标签时聚焦 */
+  focus(): void;
+  /** 标签已被关闭（清理状态；面板已移除 el） */
+  onClose(): void;
+}
+
 export interface Preview extends Component {
   /** 在新标签打开文件（已打开则切过去）；text 类默认直接编辑 */
   show(f: OpenFile, edit?: boolean): Promise<void>;
   /** 打开 diff 标签（同 key 已打开则切过去并按新内容刷新） */
   showDiff(d: DiffDoc): void;
+  /** 打开视图标签（同 key 已打开则换成新的 ViewDoc 并切过去） */
+  showView(v: ViewDoc): void;
+  /** 视图的 name / sub / tip 变化后刷新标签 */
+  updateView(key: string): void;
+  /** 关闭视图标签（未打开时忽略） */
+  closeView(key: string): void;
   /** 有文档 / diff 标签在前台时聚焦它（编辑器或正文）并返回 true；终端标签时返回 false */
   focusDoc(): boolean;
   /** 任一文档有未保存的修改 */
@@ -95,6 +119,8 @@ let openBtn: HTMLButtonElement;
 let bodyEl: HTMLElement;
 let docEl: HTMLElement;
 let editorEl: HTMLElement;
+/** 视图标签的 DOM 容器（各视图的 el 都挂在这里，只显示当前的） */
+let viewEl: HTMLElement;
 let statusEl: HTMLElement;
 let conflictDlg: HTMLDialogElement;
 /** 文档标签激活期间登记 Esc（关闭当前文档） */
@@ -109,6 +135,7 @@ let store: Ctx["store"];
 interface Tab {
   file?: OpenFile;
   diff?: DiffState;
+  view?: ViewDoc;
   editor?: Editor;
   /** 离开时的滚动位置（预览模式） */
   scroll: number;
@@ -146,6 +173,7 @@ export function createPreview(ctx: Ctx): Preview {
         </div>
         <div id="pv-body" tabindex="-1"><article id="pv-doc"></article></div>
         <div id="pv-editor" hidden></div>
+        <div id="pv-view" hidden></div>
         <!-- 状态栏：编辑器与只读预览显示行列、选区、编码、换行、缩进、语言、只读 -->
         <div id="pv-status" hidden>
           <button class="sb-i" id="pv-st-pos" data-i18n-title="preview.status.goto"></button>
@@ -181,12 +209,14 @@ export function createPreview(ctx: Ctx): Preview {
   bodyEl = $("pv-body");
   docEl = $("pv-doc");
   editorEl = $("pv-editor");
+  viewEl = $("pv-view");
   statusEl = $("pv-status");
   deps = {
     openUrl: (url) => ctx.send({ type: "openUrl", url }),
     onClose: () => ctx.actions.focusTerminal(true),
     ask: ctx.actions.ask,
     context: () => ctx.actions.editorChanged(),
+    showMenu: ctx.actions.showMenu,
   };
   // 编辑器已处理的 Esc（关闭查找框、取消多选等）不再关闭文档（keymap 跳过 defaultPrevented）
   esc = ctx.keymap.esc(() => cur && void closeTab(cur));
@@ -228,9 +258,19 @@ export function createPreview(ctx: Ctx): Preview {
     unmount: () => conflictDlg.remove(),
     show: showPreview,
     showDiff,
+    showView,
+    updateView(key) {
+      const tab = tabs.find((x) => x.view?.key === key);
+      if (tab) updateTitle(tab);
+    },
+    closeView(key) {
+      const tab = tabs.find((x) => x.view?.key === key);
+      if (tab) void closeTab(tab);
+    },
     focusDoc() {
       if (!cur || panel.hidden) return false;
-      if (cur.editor) cur.editor.view.focus();
+      if (cur.view) cur.view.focus();
+      else if (cur.editor) cur.editor.view.focus();
       else bodyEl.focus({ preventScroll: true });
       return true;
     },
@@ -265,25 +305,52 @@ async function showPreview(f: OpenFile, edit = f.kind === "text") {
   else renderView(tab);
 }
 
-function addTab(init: Pick<Tab, "file" | "diff">): Tab {
-  const path = init.file?.path ?? init.diff!.doc.path;
+function addTab(init: Pick<Tab, "file" | "diff" | "view">): Tab {
+  const badge = init.view ? icon(init.view.icon) : fileBadgeHtml(init.file?.path ?? init.diff!.doc.path);
   // 关闭槽：× 与未保存圆点共用一个位置（槽位一直占着，标签宽度不跳）
   const el = html(
-    `<div class="pv-tab">${fileBadgeHtml(path)}<span class="pv-tab-name"></span><span class="pv-tab-dir"></span><span class="pv-tab-lock">${icon("lock")}</span><button class="pv-tab-x" data-i18n-title="common.close">${icon("x")}<span class="pv-tab-dot"></span></button></div>`,
+    `<div class="pv-tab">${badge}<span class="pv-tab-name"></span><span class="pv-tab-dir"></span><span class="pv-tab-lock">${icon("lock")}</span><button class="pv-tab-x" data-i18n-title="common.close">${icon("x")}<span class="pv-tab-dot"></span></button></div>`,
   );
   const tab: Tab = { ...init, scroll: 0, saving: false, el, nameEl: el.querySelector(".pv-tab-name")!, dirEl: el.querySelector(".pv-tab-dir")! };
   if (init.diff) tab.dirEl.after(Object.assign(document.createElement("span"), { className: "pv-tab-tag" }));
   el.addEventListener("click", () => switchTo(tab));
   // 中键关闭
   el.addEventListener("auxclick", (ev) => ev.button === 1 && void closeTab(tab));
+  el.addEventListener("contextmenu", (ev) => {
+    ev.preventDefault();
+    const i = tabs.indexOf(tab);
+    deps.showMenu(ev.clientX, ev.clientY, [
+      [t("preview.closeLeft"), () => void closeTabs(tabs.slice(0, i)), i <= 0],
+      [t("preview.closeRight"), () => void closeTabs(tabs.slice(i + 1)), i >= tabs.length - 1],
+      null,
+      [t("preview.closeAll"), () => void requestClosePreview()],
+    ]);
+  });
   el.querySelector("button")!.addEventListener("click", (ev) => {
     ev.stopPropagation();
     void closeTab(tab);
   });
   tabs.push(tab);
   tabsEl.append(el);
+  if (init.view) viewEl.append(init.view.el);
   updateDirs();
   return tab;
+}
+
+/** 打开视图标签：同 key 已打开则换成新的 ViewDoc（换了 el 时替换挂载的节点）并切过去 */
+function showView(v: ViewDoc) {
+  let tab = tabs.find((x) => x.view?.key === v.key);
+  if (!tab) tab = addTab({ view: v });
+  else if (tab.view !== v) {
+    if (tab.view!.el !== v.el) {
+      tab.view!.el.remove();
+      viewEl.append(v.el);
+    }
+    tab.view = v;
+  }
+  updateTitle(tab);
+  if (tab === cur) v.focus();
+  else switchTo(tab);
 }
 
 /** 同名文件标签后面显示最短的能区分开的父目录（只比较文件标签） */
@@ -310,7 +377,11 @@ function switchTo(tab: Tab | undefined, render = true) {
   panel.hidden = false;
   panel.classList.toggle("on-term", !tab);
   termTab.classList.toggle("active", !tab);
-  for (const x of tabs) x.el.classList.toggle("active", x === tab);
+  for (const x of tabs) {
+    x.el.classList.toggle("active", x === tab);
+    if (x.view) x.view.el.hidden = x !== tab;
+  }
+  viewEl.hidden = !tab?.view;
   (tab?.el ?? termTab).scrollIntoView({ block: "nearest", inline: "nearest" });
   esc(!!tab);
   deps.context();
@@ -322,6 +393,12 @@ function switchTo(tab: Tab | undefined, render = true) {
     return;
   }
   docEl.replaceChildren();
+  if (tab.view) {
+    editorEl.replaceChildren();
+    setMode(false);
+    tab.view.focus();
+    return;
+  }
   if (tab.diff) {
     editorEl.replaceChildren();
     if (render) void renderDiff(tab, tab.scroll);
@@ -348,6 +425,10 @@ async function closeTab(tab: Tab) {
   tabs.splice(i, 1);
   tab.el.remove();
   tab.editor?.view.destroy();
+  if (tab.view) {
+    tab.view.el.remove();
+    tab.view.onClose();
+  }
   updateDirs();
   if (!tabs.length) closePreview();
   else if (cur === tab) {
@@ -355,6 +436,15 @@ async function closeTab(tab: Tab) {
     switchTo(tabs[Math.min(i, tabs.length - 1)]);
   }
   return true;
+}
+
+/** 依次关闭这些标签（右键菜单“关闭左边 / 右边”）：有未保存修改的先切过去确认，取消则停止 */
+async function closeTabs(list: Tab[]) {
+  for (const tab of list) {
+    if (!tabs.includes(tab)) continue;
+    if (tab.editor?.dirty()) switchTo(tab);
+    if (!(await closeTab(tab))) return;
+  }
 }
 
 /** 有未保存的修改（任一文档） */
@@ -378,14 +468,18 @@ function closePreview() {
   if (panel.hidden) return;
   panel.hidden = true;
   esc(false);
-  for (const x of tabs) {
+  const closed = tabs;
+  for (const x of closed) {
     x.editor?.view.destroy();
     x.el.remove();
+    x.view?.el.remove();
   }
   tabs = [];
   cur = undefined;
   docEl.replaceChildren();
   editorEl.replaceChildren();
+  viewEl.hidden = true;
+  for (const x of closed) x.view?.onClose();
   deps.onClose();
   deps.context();
 }
@@ -583,7 +677,7 @@ function askConflict(name: string): Promise<"overwrite" | "reload" | ""> {
 /** 按当前标签设置头部按钮；终端标签时全部隐藏 */
 function setMode(editing: boolean) {
   const f = cur?.file;
-  bodyEl.hidden = editing || !cur;
+  bodyEl.hidden = editing || !cur || !!cur.view;
   editorEl.hidden = !editing;
   noteEl.hidden = !f?.readonly;
   noteEl.textContent = f?.readonly ?? "";
@@ -621,6 +715,12 @@ function renderStatus() {
 
 /** 标签名：未保存时关闭槽显示圆点、只读时名字后加锁；diff 标签为文件名 + 标记 */
 function updateTitle(tab: Tab) {
+  if (tab.view) {
+    tab.nameEl.textContent = tab.view.name;
+    tab.dirEl.textContent = tab.view.sub;
+    tab.el.title = tab.view.tip;
+    return;
+  }
   if (tab.diff) {
     const d = tab.diff.doc;
     tab.nameEl.textContent = d.name;

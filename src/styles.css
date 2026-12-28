@@ -1181,6 +1181,7 @@ li:hover .close, li.active .close { visibility: visible; }
 .pv-tab { position: relative; flex-shrink: 0; max-width: 220px; display: flex; align-items: center; gap: 7px; padding: 0 6px 0 11px; font: 400 calc(14.5px + var(--font-adj))/1 var(--f-ui); color: var(--text-2); border-radius: var(--r-sm) var(--r-sm) 0 0; cursor: pointer; user-select: none; transition: background-color var(--motion), color var(--motion); }
 .pv-tab-term { padding-right: 12px; }
 .pv-tab-term svg.i { width: 15px; height: 15px; }
+.pv-tab > svg.i { flex-shrink: 0; width: 15px; height: 15px; }
 .pv-tab:hover { color: var(--text); background: var(--surface-hover); }
 .pv-tab.active { color: var(--text); background: var(--surface); }
 .pv-tab.active::after { content: ""; position: absolute; left: 6px; right: 6px; bottom: 0; height: 2px; background: var(--accent); border-radius: 2px 2px 0 0; }
@@ -1233,6 +1234,9 @@ li:hover .close, li.active .close { visibility: visible; }
 #pv-note { flex-shrink: 0; padding: 3px 10px; font-size: calc(12px + var(--font-adj)); font-weight: 700; color: var(--warning-text); background: var(--warning-soft); border-radius: 99px; }
 /* 编辑器（CodeMirror，配色见 editor.ts）：占满正文区域，自身滚动 */
 #pv-editor { flex: 1; min-height: 0; }
+/* 视图标签（提交历史等）：内容自带滚动区域 */
+#pv-view { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+#pv-view > * { flex: 1; min-height: 0; }
 /* 顶部查找栏：输入框内 Cc / W / .* 开关，旁边是「第几个 / 共几个」，左侧箭头展开替换行 */
 .tf-search { display: grid; gap: 5px; padding: 6px 8px; font: calc(14px + var(--font-adj))/1 var(--f-ui); }
 .tf-row { display: flex; align-items: center; gap: 4px; }
@@ -1642,13 +1646,7 @@ dialog #h-test { margin-right: auto; }
 .gm-status { flex-shrink: 0; max-height: 140px; margin: 6px 2px 2px; padding: 7px 10px; overflow: auto; font-family: var(--f-mono); font-size: calc(11.5px + var(--font-adj)); line-height: 1.5; white-space: pre-wrap; word-break: break-word; color: var(--text-2); background: rgb(var(--surface-rgb) / var(--alpha-strong)); border-radius: 9px; }
 .gm-status.err { color: var(--danger); background: var(--danger-soft); }
 
-#git-panel { position: absolute; inset: var(--top) 0 var(--bottom) 0; z-index: 6; display: flex; flex-direction: column; overflow: hidden; background: var(--popover); border-radius: var(--r-xl); box-shadow: var(--shadow-modal); }
-#terminals:has(> #git-panel:not([hidden])) .term { visibility: hidden; }
-#git-menu, #git-panel { backdrop-filter: var(--glass-filter); }
-#gp-head { display: flex; align-items: center; gap: 10px; flex-shrink: 0; padding: 12px 14px 12px 18px; border-bottom: 1px solid var(--border); }
-#gp-ico { display: grid; color: var(--accent); }
-#gp-title { font-size: calc(14px + var(--font-adj)); font-weight: 800; }
-#gp-branch { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-family: var(--f-mono); font-size: calc(12px + var(--font-adj)); color: var(--text-3); }
+#git-menu { backdrop-filter: var(--glass-filter); }
 #gp-body { flex: 1; min-height: 0; display: grid; grid-template-rows: minmax(0, 1fr); }
 #gp-body:has(> #gp-detail:not([hidden])) { grid-template-rows: minmax(0, 2fr) minmax(0, 3fr); }
 #gp-list { overflow: auto; padding: 6px 0; outline: none; }

@@ -1,7 +1,7 @@
 # Tether 后台服务（daemon）需求文档
 
 > 组件：`tetherd.exe`（`daemon/`）+ 共享协议 crate（`proto/`）
-> 相关文档：[前端 GUI](frontend-requirements.md) · [管理服务器 hub](https://github.com/tongxin-77/tether-hub/blob/main/docs/requirements.md) · [索引](README.md)
+> 相关文档：[前端 GUI](frontend-requirements.md) · [管理服务器 hub](https://github.com/tongxin-77/tether-hub/blob/main/docs/requirements.md) · [使用说明](usage.md) · [路线与设计](roadmap.md) · [索引](README.md)
 
 ## 1. 背景与目标
 
@@ -11,17 +11,17 @@
 
 - 会话生命周期与 GUI 解耦，GUI 随时接入 / 断开都能恢复画面。
 - 空闲近乎零开销（内存约 1 MB 级、CPU 0%）。
-- 集中承担所有敏感操作：配置、SSH 认证与凭据、known_hosts、文件系统、Claude Code settings 修改、系统通知。
+- 集中承担所有敏感操作：配置、SSH 认证与凭据、known_hosts、文件系统、Claude Code settings / MCP 注册修改、系统通知。
 - 第二阶段作为 hub 的客户端，上报会话并支持远程接管。
 
 ## 2. 范围 / 非目标
 
-**范围**：管道服务、本地 / 远程会话、屏幕快照、通知检测与 toast、配置与最近关闭持久化、SSH（认证 / 指纹 / 连接复用 / SFTP）、文件操作与传输、Claude Code hook 集成、安装注册（自启 + AUMID）。
+**范围**：管道服务、本地 / 远程会话、屏幕快照、通知检测与 toast、配置 / 最近关闭 / 未关闭会话持久化、SSH（认证 / 指纹 / 连接复用 / SFTP）、文件操作与传输、Claude Code hook 集成、MCP 服务、工作区搜索、git 查询、主机信息与内存采样、安装注册（自启 + AUMID）。
 
 **非目标**：
 
 - 不做 Windows Service / 多用户共享；每个用户一个 daemon。
-- 不接受网络入站连接（只监听本机命名管道；hub 连接为出站）。
+- 不接受网络入站连接（只监听本机命名管道，含 MCP 用的 `-mcp` 管道；hub 连接为出站）。
 - 不写 `~/.ssh/config`；不在未经用户点击的情况下修改 `~/.claude/settings.json`。
 - 不自动启动 `claude`。
 - 不保证跨版本协议兼容（GUI 与 daemon 同包发布）。
@@ -71,12 +71,12 @@
 | 编号 | 需求 | 验收标准 | 状态 |
 |------|------|----------|------|
 | D-4.1 | 仅在 GUI 发 `SetClaudeHooks` 时修改 settings.json（`CLAUDE_CONFIG_DIR` 或 `%USERPROFILE%\.claude`）：写前备份 `.tether-bak-<ms>`；合并到 9 个事件（SessionStart / UserPromptSubmit / UserPromptExpansion / Notification / Stop / StopFailure / SubagentStart / SubagentStop / SessionEnd）；只含部分事件时状态报 `outdated`，重新启用补齐；保留其它键与顺序；幂等；非法 JSON 拒绝修改 | 重复启用无重复条目；移除后只删 Tether 条目及因此变空的结构 | 已实现 |
-| D-4.2 | `tetherd hook` CLI：从 stdin 读 hook JSON，按 `TETHER_SESSION` / `TETHER_PIPE` 一次性发给 daemon；无输出、退出码恒 0；daemon 不在时约 1 秒放弃；非 Tether 会话立即退出 | 在普通终端运行 claude 不受影响、不报错 | 已实现 |
+| D-4.2 | `tetherd hook` CLI：从 stdin 读 hook JSON，按 `TETHER_SESSION` / `TETHER_PIPE` 一次性发给 daemon；无输出、退出码恒 0；读 stdin 最多 1 秒，连接管道最多约 3 秒（daemon 忙或 hook 进程启动慢时 1 秒常不够），daemon 不在时立即放弃；非 Tether 会话立即退出 | 在普通终端运行 claude 不受影响、不报错 | 已实现 |
 | D-4.3 | 状态机：SessionStart→Idle、UserPromptSubmit→Thinking、Notification→Waiting（带消息）、Stop→Done，StopFailure（API 错误结束本轮，代替 Stop）→Idle 并以错误说明（`error_details`，缺失时 `last_assistant_message` / `error`）弹通知，SessionEnd / 会话退出清除；Waiting 时用户按键回到 Thinking，终端自动应答（焦点进出、鼠标上报、CPR、DA、DECRQM、OSC 颜色、DCS）不算作答；按键引起的状态变化写 daemon.log（`Claude 按键：…`）。侧栏有 Claude 状态时以其为准（Stop 带通知时会话 status 也为 waiting，不显示为确认） | GUI 显示思考中 / 等待确认 / 已完成 | 已实现 |
 | D-4.4 | Notification 与 Stop 按 D-3.2 条件弹 toast（标题 `<会话名> · Claude`），`idle_prompt` 不重复通知 | 一次任务完成只弹一条“任务已完成” | 已实现 |
 | D-4.5 | 去重：会话有 Claude 状态或 5 秒内收到过 hook 事件时，抑制其 OSC 9 / BEL 通知；远程会话（hook 回不到本机）仍以 OSC 9 / BEL 为准 | 启用集成后本地会话不出现双通知 | 已实现 |
 | D-4.6 | 后台任务：Stop 时 `background_tasks` 中仍有未结束的任务（任何类型，不含 session_crons）→ Background（带计数，不通知），SubagentStop 按其 `background_tasks`（不含自身）刷新计数、不改状态，下一次无后台任务的 Stop 才 Done + 通知（旧版无该字段时 SubagentStop 计数减一、减到 0 转 Thinking）；忽略 `agent_type` 为空的内部代理；Stop 报 0 个时清空登记，旧版无该字段时按登记计数且 30 分钟过期；SessionStart / SessionEnd / 退出重置 | 后台子代理未结束时不显示已完成、不弹通知；漏掉 SubagentStop 不会永久卡住 | 已实现 |
-| D-4.7 | Claude 异常退出（未触发 SessionEnd）：内存采样（每 5 秒，不依赖 GUI 连接；无 GUI 时只采有 Claude 状态的会话，没有则不做进程快照）顺带检查本地会话进程树中是否有 Claude 进程（`claude.exe`，或 `<配置目录>\sessions\<pid>.json` 存在的进程）；有 Claude 状态却连续两次不见即按 SessionEnd（reason other，保留 resume）清除状态，复位 vt100 的鼠标跟踪 / 备用缓冲 / 光标 / 焦点上报 / DECCKM（保留 bracketed paste），并发 `ResetModes` 让 GUI 复位 xterm（只写本地，不发给 pty）；SSH 会话不检测 | Claude 被强制结束后侧栏状态约 10 秒内消失，鼠标移动不再回显上报序列 | 已实现未实测 |
+| D-4.7 | Claude 异常退出（未触发 SessionEnd）：内存采样（每 5 秒，不依赖 GUI 连接；无 GUI 时只采有 Claude 状态的会话，没有则不做进程快照）顺带检查本地会话进程树中是否有 Claude 进程（`claude.exe`，或 `<配置目录>\sessions\<pid>.json` 存在的进程）；思考中之后 `sessions/<pid>.json` 变为 idle（同一对话、晚于思考开始）却没收到 Stop 时读对话文件末尾 64KB 判断本轮结局（先按 cwd 推导项目目录，找不到再按 id 搜各项目目录）：最后一条真实提示之后有 `[Request interrupted by user…]` 视为 Esc 中断回到空闲（优先）；有 system `stop_hook_summary` / `turn_duration` 视为 Stop hook 未送达，合成 Stop 走 hook 同一路径（已完成、通知、刷新标题，日志 `Thinking -> Done（…按 Stop 兜底）`）；都没有时 idle 未满 30 秒先不纠正，满后按中断处理；有 Claude 状态却连续两次不见即按 SessionEnd（reason other，保留 resume）清除状态，复位 vt100 的鼠标跟踪 / 备用缓冲 / 光标 / 焦点上报 / DECCKM（保留 bracketed paste），并发 `ResetModes` 让 GUI 复位 xterm（只写本地，不发给 pty）；SSH 会话不检测 | Claude 被强制结束后侧栏状态约 10 秒内消失，鼠标移动不再回显上报序列；Stop hook 丢失时约 5～10 秒内显示已完成并通知 | 已实现未实测 |
 
 ### 3.5 SSH 远程会话
 
@@ -136,11 +136,38 @@
 - 按当前语言生成：系统通知正文、发往 GUI 的 Error / FsResult / TestHost / TestHub / ClaudeHooks 错误、Prompt 说明（SSH 密码 / 私钥口令 / 主机指纹、sudo 密码）、文件操作 / sudo / SSH / 主机信息错误、hub 连接状态原因与网页新建 / 历史的 message、shell 选项名（自动 / 命令提示符）。hub 的 reason 码不变；daemon.log 日志保持中文。
 - 词条表 `daemon/src/i18n.rs`（每条四种语言同行，`tr!("key", name = value)`），引擎与语言解析在 `proto/src/i18n.rs`；单测校验译文齐全、占位符一致、源码中 `tr!` 的键与参数与表一致且无未用词条。GUI 的 Rust 侧错误文字（`src-tauri/src/i18n.rs`）启动时取 config.json 的 `locale`（没有则按 Windows 显示语言），前端经 `send` 发 SetLocale 时同步。
 
+### 3.9 MCP
+
+| 编号 | 需求 | 验收标准 | 状态 |
+|------|------|----------|------|
+| D-9.1 | `tetherd mcp`：由 MCP 客户端以 stdio 启动；initialize / ping / tools/list 在本进程回复，tools/call 经独立管道（`<主管道名>-mcp`）转给常驻 daemon，首次调用时连接、断开后下次重连；stdout 只写 JSON-RPC，日志写 daemon.log | 会话中 `claude` 的 `/mcp` 显示 tether 已连接；daemon 重启后工具调用自动恢复 | 已实现 |
+| D-9.2 | 工作区解析：桥进程 Hello 带 `TETHER_SESSION`、`CLAUDE_PROJECT_DIR`、进程 cwd，daemon 据此推定工作区根（git 仓库根，不在仓库中取目录本身）；只支持本地会话；工具的路径参数规范化（解析符号链接与联接）后须在根内 | `..` 穿越、指向根外的符号链接被拒绝 | 已实现 |
+| D-9.3 | 工具：`search_text`、`find_files`、`get_workspace_changes`、`get_editor_context`（读 GUI 上报的 `EditorContext`）、`open_in_editor`（推 `OpenInEditor` 给 GUI，GUI 未连接时报错）、`notify_user`（5 秒内限一次）；只读或只影响界面，不提供写文件工具；每次调用写 daemon.log | 各工具返回结果受输出预算限制，不撑爆上下文 | 已实现 |
+| D-9.4 | 注册：`config.mcp`（默认开，只由 `SetMcp` 修改）开启时把 tether（dev 为 tether-dev）写入 Claude Code 用户级配置 `~/.claude.json` 的 `mcpServers`；优先 `claude mcp add-json / remove --scope user`，找不到 claude 或结果不符时退回原子改写（只动自己的条目，写前备份保留最近 3 份，替换前文件被改动则重读重试）；`McpStatus` 报已注册 / 未注册 / 路径已过期 / 错误；`--uninstall` 时移除 | 关闭后 `.claude.json` 中只少 tether 条目 | 已实现 |
+
+### 3.10 工作区搜索
+
+| 编号 | 需求 | 验收标准 | 状态 |
+|------|------|----------|------|
+| D-10.1 | ripgrep 库 crate（`ignore` + `grep-searcher` + `grep-regex`）编进 daemon，遵守 `.gitignore`，跳过二进制与超过 5 MB 的文件；全部在阻塞线程执行，不占用 `current_thread` 运行时 | 搜索期间终端输出无明显卡顿 | 已实现 |
+| D-10.2 | `SearchText`：结果按文件分批推送 `SearchHits`（每 100 ms 或 50 个文件），`SearchDone` 报文件数、匹配数、耗时与是否截断 / 取消；匹配行上限 2000；新请求或 `SearchCancel` 取消旧请求 | 输入即搜时旧请求及时停止 | 已实现 |
+| D-10.3 | `FindFiles`：遍历工作区文件列表并缓存（10 秒过期，最多 30 万文件），模糊匹配排序后回 `FileHits` | 大仓库中再次查找无需重新遍历 | 已实现 |
+| D-10.4 | 只支持本地会话，远程会话回错误 | — | 已实现 |
+
+### 3.11 其它
+
+| 编号 | 需求 | 状态 |
+|------|------|------|
+| D-11.1 | 未关闭的会话写入 `sessions.json`，daemon 重启后本地会话在原目录重开、Claude Code 会话 `claude --resume`（带原权限模式）、SSH 会话在 GUI 接入时重连；用户关闭的会话从文件删除 | 已实现 |
+| D-11.2 | `Git`：GUI 的分支、未提交变更、diff、提交历史查询，本地与 hub 共用 `proto::git`，SSH 走 `git::remote` | 已实现 |
+| D-11.3 | `HostStats`：采样会话所在机器的 CPU / 内存 / GPU / 网络；本地走 Win32 API 不起子进程，远程在已有 SSH 连接上开 exec channel 读 `/proc` | 已实现 |
+| D-11.4 | `Memory`：有 GUI 连接时每 5 秒采样各本地会话进程树的专用工作集，变化才推送（同时用于 D-4.7 的 Claude 进程检查） | 已实现 |
+
 ## 4. 接口：GUI ↔ daemon 管道协议
 
 - 传输：本机命名管道 `\\.\pipe\tetherd-<用户名>`（dev：`tetherd-dev-<用户名>`），每行一条 JSON，`type` 字段区分消息，终端数据 base64。类型定义在 `proto/src/lib.rs`，GUI（Rust 侧透传 + TS 类型）与 daemon 共用。
-- **GUI → daemon（ClientMsg）**：会话（List / Create / Attach / Input / Resize / Rename / Close / Focus）、配置（GetConfig / SetConfig / SetHostPassword）、交互回复（PromptReply）、文件（FsList / FsMkdir / FsCreateFile / FsRename / FsDelete / FsOpen / FsRead / FsWrite / Upload / Download / FsCopy / FsRoot）、OpenUrl、RemoveRecent、Claude 集成（GetClaudeHooks / SetClaudeHooks）、hub（SetHubToken / TestHub / HubReclaim）、界面语言（SetLocale）；`ClaudeEvent` 仅由 `tetherd hook` 一次性连接发送。
-- **daemon → GUI（ServerMsg）**：Sessions（全量）、Snapshot、Output、Notify、Activate、Error、Config（含探测到的 shell、合并后主机、ssh config 原值、有已保存密码的主机 id）、Prompt、FsEntries / FsContent / FsSaved / FsResult、Transfer、Recent、ClaudeHooks、ResetModes、HubStatus（disabled / connecting / connected / failed + 原因）、TestHub（耗时 + hubVersion 或分阶段错误）；Config 另带 `hubTokenSaved`（只表示是否已保存，不含 token）。
+- **GUI → daemon（ClientMsg）**：握手与生命周期（Hello / Shutdown）、会话（List / Create / Attach / Input / Resize / Rename / Close / Focus）、配置（GetConfig / SetConfig / SetHostPassword / TestHost）、交互回复（PromptReply）、文件（FsList / FsMkdir / FsCreateFile / FsRename / FsDelete / FsOpen / FsRead / FsWrite / Upload / Download / FsCopy / FsRoot）、OpenUrl、RemoveRecent、PlaySound、Claude 集成（GetClaudeHooks / SetClaudeHooks）、MCP（GetMcp / SetMcp / EditorContext）、搜索（SearchText / SearchCancel / FindFiles）、Git、HostStats、hub（SetHubToken / TestHub / HubReclaim）、界面语言（SetLocale）；`ClaudeEvent` 仅由 `tetherd hook` 一次性连接发送。
+- **daemon → GUI（ServerMsg）**：Hello、Sessions（全量）、Snapshot、Output、Notify、Activate、Error、Config（含探测到的 shell、合并后主机、ssh config 原值、有已保存密码的主机 id）、Prompt、FsEntries / FsContent / FsSaved / FsResult、Transfer、Recent、ClaudeHooks、ResetModes、Memory、HostStats、Git、TestHost、McpStatus、SearchHits / SearchDone / FileHits、OpenInEditor、HubStatus（disabled / connecting / connected / failed + 原因）、TestHub（耗时 + hubVersion 或分阶段错误）；Config 另带 `hubTokenSaved`（只表示是否已保存，不含 token）。
 - 文件类请求以 `reqId` 关联回复；Prompt 以 `reqId` 关联 PromptReply，`value=null` 表示取消。
 - 版本策略：GUI 与 daemon 同包发布，但更新时只替换 GUI、旧 daemon 继续运行，因此新 GUI 须兼容上一版 daemon（新增消息旧 daemon 会记日志后忽略）；连接时以 Hello 交换版本（`proto::PROTO_VERSION`，0.1.0 视为 0），不一致时提示重启后台。
 
@@ -174,8 +201,8 @@
 ## 6. 待定项
 
 1. 管道 ACL：当前依赖默认安全描述符，是否需要显式限定当前用户 SID。
-2. vt100 无回滚缓冲（scrollback 0），GUI 重连只恢复当前屏；是否增加有限回滚（内存预算待定）。
+2. vt100 无回滚缓冲（scrollback 0），滚出屏幕的行只存入 hub 用的历史环形缓冲（D-7.9），GUI 重连只恢复当前屏；是否在 GUI attach 时也带历史（见 [roadmap §3.2](roadmap.md#32-提问导航)）。
 3. 协议已有版本号（Hello），但除提示重启外无降级处理；引入 hub 后若 daemon 与 hub 独立升级，需要更完整的版本协商。
 4. 升级时旧 daemon 继续运行，用户不重启后台则一直是旧版后台；是否需要在无会话时自动切换。
-5. 会话列表持续写入 `sessions.json`，daemon 崩溃 / 重启后本地会话在原目录重开、Claude 对话 resume、远程会话在 GUI 接入时重连；运行中的进程与屏幕内容无法恢复。
+5. daemon 崩溃 / 重启后按 `sessions.json` 恢复会话（D-11.1），但运行中的进程与屏幕内容无法恢复。
 6. 标为“已实现未实测”的条目需补测。

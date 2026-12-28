@@ -5,12 +5,12 @@ import type { Component } from "./component";
 export type Slot = "titlebar" | "left" | "main" | "bottom" | "right" | "overlay";
 export type Preset = Partial<Record<Slot, string[]>>;
 
-/** 主窗口：顶部单条横栏 = 品牌与新建 + 卡片头 + 窗口按钮；侧栏 = 会话列表 + 底栏；中间列 = 终端 + 覆盖层（预览 / 历史）；中间列下方 = 变更面板；右侧 = 文件栏 + 主机信息；覆盖层 = 设置与搜索浮层（Go to File / Find in Files） */
+/** 主窗口：顶部单条横栏 = 品牌与新建 + 卡片头 + 窗口按钮；侧栏 = 会话列表 + 底栏；中间列 = 终端 + 覆盖层（预览，提交历史也是其中的标签）；中间列下方 = 变更面板；右侧 = 文件栏 + 主机信息；覆盖层 = 设置与搜索浮层（Go to File / Find in Files） */
 export const PRESETS = {
   main: {
     titlebar: ["brand", "cardHead", "titleBar"],
     left: ["sessions", "sidebarFoot"],
-    main: ["terminal", "preview", "history"],
+    main: ["terminal", "preview"],
     bottom: ["changes"],
     right: ["files", "hostInfo"],
     overlay: ["settings", "gotoFile", "findInFiles"],
@@ -18,7 +18,7 @@ export const PRESETS = {
   /** 独立窗口：横栏只有卡片头与窗口按钮，只有中间列（无会话列表、文件栏、主机信息） */
   detached: {
     titlebar: ["cardHead", "titleBar"],
-    main: ["terminal", "preview", "history"],
+    main: ["terminal", "preview"],
     overlay: ["settings", "gotoFile", "findInFiles"],
   },
 } satisfies Record<string, Preset>;

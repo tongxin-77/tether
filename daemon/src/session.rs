@@ -709,13 +709,13 @@ pub fn history(st: &State, id: u32) -> Option<String> {
     Some(B64.encode(s.parser.callbacks().history.render(s.parser.screen())))
 }
 
-/// 未退出的本地会话、其 shell pid 及是否有 Claude 状态（内存占用采样与 Claude 状态纠偏用）
-pub fn local_pids(st: &State) -> Vec<(u32, u32, bool)> {
+/// 未退出的本地会话、其 shell pid 及 Claude 状态（内存占用采样与 Claude 状态纠偏用）
+pub fn local_pids(st: &State) -> Vec<(u32, u32, Option<ClaudeStatus>)> {
     st.sessions
         .iter()
         .filter(|(_, s)| s.info.status != Status::Exited)
         .filter_map(|(&id, s)| match s.backend {
-            Backend::Local { pid: Some(pid), .. } => Some((id, pid, s.info.claude.is_some())),
+            Backend::Local { pid: Some(pid), .. } => Some((id, pid, s.info.claude.as_ref().map(|c| c.state))),
             _ => None,
         })
         .collect()
@@ -724,27 +724,34 @@ pub fn local_pids(st: &State) -> Vec<(u32, u32, bool)> {
 /// 关闭鼠标跟踪（各模式与编码）、显示光标、关闭焦点上报、恢复 DECCKM；不动 bracketed paste（PSReadLine 自己会开）
 const MODE_RESET: &[u8] = b"\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1005l\x1b[?1006l\x1b[?1015l\x1b[?25h\x1b[?1004l\x1b[?1l";
 
-/// Claude Code 会话状态文件处于 idle 时的 (sessionId, statusUpdatedAt 毫秒)
-pub type ClaudeIdle = (String, u64);
+/// Claude Code 会话状态文件处于 idle 时的 (sessionId, statusUpdatedAt 毫秒, 对话文件显示本轮正常结束)
+pub type ClaudeIdle = (String, u64, bool);
 
 /// 内存采样时顺带检查 Claude 进程：alive 为（会话 id, 进程树中是否有 Claude 进程）。有 Claude 状态却连续两次不见 Claude 进程
 /// 视为异常退出（未触发 SessionEnd）：按 SessionEnd（reason 为 other，保留 resume 以便恢复）清除状态，复位 vt100 的终端模式
 /// （之后的快照不再带鼠标跟踪 / 备用缓冲），并让 GUI 复位 xterm。
-/// idle 为 Claude Code 会话状态文件处于 idle 时的 (sessionId, statusUpdatedAt)：Esc 中断不触发 Stop（也不发 idle_prompt），
-/// 思考中之后同一对话变为 idle 即视为已中断，回到空闲
-pub fn check_claude(st: &mut State, alive: &[(u32, bool, Option<ClaudeIdle>)]) {
+/// idle 为 Claude Code 会话状态文件处于 idle 时的 (sessionId, statusUpdatedAt, 本轮正常结束)：思考中之后同一对话变为 idle
+/// 却没收到 Stop——对话文件显示本轮正常结束时多为 hook 未送达，返回合成的 Stop 事件，由调用方释放锁后交给 claude_event
+/// （同 hook：已完成、通知、刷新标题）；否则视为 Esc 中断（不触发 Stop，也不发 idle_prompt），回到空闲
+pub fn check_claude(st: &mut State, alive: &[(u32, bool, Option<ClaudeIdle>)]) -> Vec<ClientMsg> {
     let mut changed = false;
+    let mut stops = Vec::new();
     for (id, present, idle) in alive {
         let (id, present) = (*id, *present);
         let Some(s) = st.sessions.get_mut(&id).filter(|s| s.info.status != Status::Exited) else { continue };
-        if let (Some(c), Some((sid, at))) = (s.info.claude.as_mut(), idle)
+        if let (Some(c), Some((sid, at, done))) = (s.info.claude.as_mut(), idle)
             && c.state == ClaudeStatus::Thinking
             && *at > c.at
             && s.agents.session.as_ref().is_none_or(|cur| cur == sid)
         {
-            log!("Claude 采样：会话 #{id} Thinking -> Idle（思考中后 Claude 已空闲，未收到 Stop，多为 Esc 中断）");
-            *c = claude_state(ClaudeStatus::Idle, None, None);
-            changed = true;
+            if *done {
+                log!("Claude 采样：会话 #{id} Thinking -> Done（未收到 Stop，对话文件显示本轮已结束，按 Stop 兜底）");
+                stops.push(stop_event(id, sid));
+            } else {
+                log!("Claude 采样：会话 #{id} Thinking -> Idle（思考中后 Claude 已空闲，未收到 Stop，多为 Esc 中断）");
+                *c = claude_state(ClaudeStatus::Idle, None, None);
+                changed = true;
+            }
         }
         if !claude_gone(&mut s.claude_missing, s.info.claude.is_some(), present) {
             continue;
@@ -770,6 +777,32 @@ pub fn check_claude(st: &mut State, alive: &[(u32, bool, Option<ClaudeIdle>)]) {
     }
     if changed {
         st.push_sessions();
+    }
+    stops
+}
+
+/// 兜底用的合成 Stop：只带会话与对话 id（同一对话，不会被 stale 丢弃）；不带 background_tasks，按登记的子代理计算后台数
+fn stop_event(id: u32, sid: &str) -> ClientMsg {
+    ClientMsg::ClaudeEvent {
+        session: id,
+        event: "Stop".into(),
+        message: None,
+        notification_type: None,
+        agent_id: None,
+        agent_type: None,
+        background: None,
+        tasks: None,
+        teammates: vec![],
+        subagents: vec![],
+        prompt: None,
+        claude_session: Some(sid.into()),
+        cwd: None,
+        transcript_path: None,
+        reason: None,
+        permission_mode: None,
+        source: None,
+        error: None,
+        error_details: None,
     }
 }
 
@@ -1749,17 +1782,41 @@ mod tests {
         s.info.claude = Some(claude_state(Thinking, None, None));
         let at = s.info.claude.as_ref().unwrap().at;
         let state = |st: &State| st.sessions[&id].info.claude.as_ref().map(|c| c.state);
-        check_claude(&mut st, &[(id, true, Some(("a".into(), at - 1)))]);
+        assert!(check_claude(&mut st, &[(id, true, Some(("a".into(), at - 1, false)))]).is_empty());
         assert_eq!(state(&st), Some(Thinking));
-        check_claude(&mut st, &[(id, true, Some(("b".into(), at + 1)))]);
+        check_claude(&mut st, &[(id, true, Some(("b".into(), at + 1, false)))]);
         assert_eq!(state(&st), Some(Thinking));
         check_claude(&mut st, &[(id, true, None)]);
         assert_eq!(state(&st), Some(Thinking));
-        check_claude(&mut st, &[(id, true, Some(("a".into(), at + 1)))]);
+        assert!(check_claude(&mut st, &[(id, true, Some(("a".into(), at + 1, false)))]).is_empty());
         assert_eq!(state(&st), Some(Idle));
         st.sessions.get_mut(&id).unwrap().info.claude = Some(claude_state(Background, None, Some(1)));
-        check_claude(&mut st, &[(id, true, Some(("a".into(), u64::MAX)))]);
+        check_claude(&mut st, &[(id, true, Some(("a".into(), u64::MAX, false)))]);
         assert_eq!(state(&st), Some(Background));
+    }
+
+    /// Stop hook 未送达：思考中之后变为 idle 且对话文件显示本轮正常结束，返回合成 Stop（状态交给 claude_event 改），
+    /// 别的对话 / 早于思考开始的 idle 不兜底；合成事件同一对话，不被 stale 丢弃，状态机按 Stop 转为 Done
+    #[test]
+    fn check_claude_missed_stop_synthesized() {
+        let mut st = State::default();
+        let (id, _rx) = test_session(&mut st, 80, 24);
+        let s = st.sessions.get_mut(&id).unwrap();
+        s.agents.session = Some("a".into());
+        s.info.claude = Some(claude_state(Thinking, None, None));
+        let at = s.info.claude.as_ref().unwrap().at;
+        assert!(check_claude(&mut st, &[(id, true, Some(("b".into(), at + 1, true)))]).is_empty());
+        assert!(check_claude(&mut st, &[(id, true, Some(("a".into(), at - 1, true)))]).is_empty());
+        let stops = check_claude(&mut st, &[(id, true, Some(("a".into(), at + 1, true)))]);
+        assert_eq!(stops.len(), 1);
+        let s = st.sessions.get_mut(&id).unwrap();
+        assert_eq!(s.info.claude.as_ref().map(|c| c.state), Some(Thinking));
+        let ClientMsg::ClaudeEvent { session, event, claude_session, .. } = &stops[0] else { panic!() };
+        assert_eq!((*session, event.as_str(), claude_session.as_deref()), (id, "Stop", Some("a")));
+        assert!(!stale(&s.agents, &stops[0]));
+        let step = step(Some(Thinking), &mut s.agents, &stops[0]).unwrap();
+        assert_eq!(step.next, Some(Done));
+        assert!(step.body.is_some());
     }
 
     #[test]

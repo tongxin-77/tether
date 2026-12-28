@@ -86,7 +86,7 @@ const ctx: Ctx = { store, send, actions: app.actions, keymap };
 const terminal = createTerminalArea(ctx);
 const cardHead = createCardHead(ctx);
 const preview = createPreview(ctx);
-const history = createHistoryPanel(ctx);
+const history = createHistoryPanel(ctx, preview);
 const hostInfo = createHostInfo(ctx);
 const files = createFiles(ctx, gitSource);
 const settings = createSettings(ctx);
@@ -107,7 +107,6 @@ applyLayout(
     cardHead,
     terminal,
     preview,
-    history,
     hostInfo,
     files,
     settings,

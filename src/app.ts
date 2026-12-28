@@ -251,7 +251,6 @@ export function createApp(store: Store<AppState>, send: (msg: ClientMsg) => void
     reloadHistory: (dir) => parts.history.reload(dir),
     openPreview: (f, edit) => parts.preview.show(f, edit),
     openDiff: (d) => parts.preview.showDiff(d),
-    requestClosePreview: () => parts.preview.requestClose(),
     paste: (text) => parts.terminal.paste(text),
     copy: (text) => void writeText(text).then(() => parts.terminal.hint(t("common.copied"))),
     dropOnTerminal: (x, y, paths) => parts.terminal.dropOnTerminal(x, y, paths),

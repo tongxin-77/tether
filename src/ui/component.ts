@@ -32,15 +32,13 @@ export interface Actions {
   detach(id: number, x: number, y: number): void;
   openSettings(): void;
   openClaudeHistory(cwd: string | undefined): void;
-  /** 提交历史面板 */
+  /** 提交历史（预览面板中的标签） */
   openHistory(dir: string): void;
-  /** 分支切换后：历史面板正显示 dir 时重新读取 */
+  /** 分支切换后：历史标签正显示 dir 时重新读取 */
   reloadHistory(dir: string): void;
   openPreview(f: OpenFile, edit?: boolean): Promise<void>;
   /** 在主区域打开 diff 标签（同来源同文件已打开则切过去并刷新） */
   openDiff(d: DiffDoc): void;
-  /** 关闭预览（有未保存修改时先确认），返回是否已关闭 */
-  requestClosePreview(): Promise<boolean>;
   /** 向当前终端粘贴文字（不回车） */
   paste(text: string): void;
   /** 复制到系统剪贴板并提示 */

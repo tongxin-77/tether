@@ -1,13 +1,14 @@
-// 提交历史面板（卡片头分支菜单“查看历史”打开）；git 命令由后端执行，输出解析见 git-utils.ts
+// 提交历史（卡片头分支菜单“查看历史”打开）：作为预览面板的一个视图标签（全局一个）；git 命令由后端执行，输出解析见 git-utils.ts
 import { invoke } from "@tauri-apps/api/core";
 import { icon } from "./icons";
 import { fmtDateTime, onLocaleChange, t, tn } from "./i18n";
 import { type Commit, classifyDiff, graphRuns, parseDecor, parseLog, parseNumstat, parseRefs, relTime } from "./git-utils";
-import { type Component, type Ctx, html } from "./ui/component";
+import type { Preview, ViewDoc } from "./preview";
+import { type Ctx, html } from "./ui/component";
 
-export interface HistoryPanel extends Component {
-  open(dir: string): Promise<void>;
-  /** 分支切换后：面板正显示 dir 时重新读取 */
+export interface HistoryPanel {
+  open(dir: string): void;
+  /** 分支切换后：历史标签正显示 dir 时重新读取 */
   reload(dir: string): void;
   close(): void;
 }
@@ -15,24 +16,21 @@ export interface HistoryPanel extends Component {
 interface Deps {
   /** 复制文本并提示 */
   copy: (text: string) => void;
-  /** 面板关闭后（重新 fit 并聚焦当前终端） */
-  onClose: () => void;
-  /** 关闭预览（有未保存修改时先确认），返回是否已关闭 */
-  requestClosePreview: () => Promise<boolean>;
 }
 
 /** 历史列表的提交数与 diff 显示的行数上限 */
 const LOG_LIMIT = 200;
 const DIFF_LINES = 3000;
 
-let panel: HTMLElement;
 let listEl: HTMLElement;
 let detailEl: HTMLElement;
-/** 打开期间登记 Esc 关闭 */
-let esc: (open: boolean) => void;
+/** 标签的视图描述；opened 为历史标签是否打开 */
+let doc: ViewDoc;
+let opened = false;
+let preview: Preview;
 
 let deps: Deps;
-/** 面板对应的目录；异步结果按序号丢弃过期的 */
+/** 历史对应的目录；异步结果按序号丢弃过期的 */
 let panelDir = "";
 let loadSeq = 0;
 let showSeq = 0;
@@ -45,59 +43,49 @@ const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls = "", text = "") 
 };
 const errText = (e: unknown) => (typeof e === "string" ? e : String(e));
 
-export function createHistoryPanel(ctx: Ctx): HistoryPanel {
-  panel = html(`      <!-- 提交历史：覆盖在终端卡片上方（git-panel.ts 渲染）；上为 log --graph 列表，选中提交后下方显示改动 -->
-      <div id="git-panel" hidden>
-        <div id="gp-head">
-          <span id="gp-ico"></span>
-          <span id="gp-title" data-i18n="git.historyTitle"></span>
-          <span id="gp-branch"></span>
-          <button id="gp-close" class="fs-btn" data-i18n-title="common.closeEsc"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
-        </div>
-        <div id="gp-body">
-          <div id="gp-list" tabindex="-1"></div>
-          <div id="gp-detail" hidden></div>
-        </div>
+export function createHistoryPanel(ctx: Ctx, pv: Preview): HistoryPanel {
+  const body = html(`      <!-- 提交历史：预览面板中的标签（git-panel.ts 渲染）；上为 log --graph 列表，选中提交后下方显示改动 -->
+      <div id="gp-body">
+        <div id="gp-list" tabindex="-1"></div>
+        <div id="gp-detail" hidden></div>
       </div>`);
-  const $ = (id: string) => panel.querySelector<HTMLElement>(`#${id}`)!;
-  listEl = $("gp-list");
-  detailEl = $("gp-detail");
-  deps = { copy: ctx.actions.copy, onClose: () => ctx.actions.focusTerminal(true), requestClosePreview: ctx.actions.requestClosePreview };
-  esc = ctx.keymap.esc(closeGitPanel);
-  // 切换语言：已打开的历史面板重新读取渲染
+  listEl = body.querySelector<HTMLElement>("#gp-list")!;
+  detailEl = body.querySelector<HTMLElement>("#gp-detail")!;
+  preview = pv;
+  deps = { copy: ctx.actions.copy };
+  doc = { key: "git-history", icon: "history", name: "", sub: "", tip: "", el: body, focus: () => listEl.focus(), onClose: onHistoryClosed };
+  // 切换语言：已打开的历史标签重新读取渲染
   onLocaleChange(() => {
-    if (!panel.hidden) loadHistory();
+    if (opened) loadHistory();
   });
-  $("gp-ico").innerHTML = icon("history");
-  $("gp-close").addEventListener("click", closeGitPanel);
-  return { el: panel, open: openHistory, reload: reloadHistory, close: closeGitPanel };
+  return { open: openHistory, reload: reloadHistory, close: () => opened && preview.closeView(doc.key) };
 }
 
 // ---------------- 提交历史 ----------------
 
-async function openHistory(dir: string) {
-  if (!(await deps.requestClosePreview())) return;
+function openHistory(dir: string) {
   panelDir = dir;
-  panel.hidden = false;
-  esc(true);
+  opened = true;
+  doc.name = t("git.historyTitle");
+  doc.sub = "";
+  doc.tip = dir;
+  preview.showView(doc);
   loadHistory();
-  listEl.focus();
 }
 
-/** 分支切换后：面板正显示 dir 时重新读取 */
+/** 分支切换后：历史标签正显示 dir 时重新读取 */
 function reloadHistory(dir: string) {
-  if (!panel.hidden && panelDir === dir) loadHistory();
+  if (opened && panelDir === dir) loadHistory();
 }
 
-function closeGitPanel() {
-  if (panel.hidden) return;
-  panel.hidden = true;
-  esc(false);
+/** 历史标签已关闭（面板已移除 DOM）：丢弃进行中的读取并清空 */
+function onHistoryClosed() {
+  opened = false;
   loadSeq++;
   showSeq++;
   listEl.replaceChildren();
+  detailEl.hidden = true;
   detailEl.replaceChildren();
-  deps.onClose();
 }
 
 async function loadHistory() {
@@ -110,8 +98,11 @@ async function loadHistory() {
   try {
     const [log, r] = await Promise.all([invoke<string>("git_log", { dir: panelDir, limit: LOG_LIMIT }), invoke<string>("git_refs", { dir: panelDir })]);
     out = log;
+    if (seq !== loadSeq) return;
     const cur = parseRefs(r).current;
-    panel.querySelector("#gp-branch")!.textContent = cur ? `⎇ ${cur}` : t("git.detached");
+    doc.name = t("git.historyTitle");
+    doc.sub = cur ? `⎇ ${cur}` : t("git.detached");
+    preview.updateView(doc.key);
   } catch (e) {
     if (seq === loadSeq) listEl.replaceChildren(el("pre", "gp-note err", errText(e)));
     return;

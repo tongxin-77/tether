@@ -28,8 +28,11 @@ const EVENTS: [&str; 9] = [
 ];
 /// hook 超时（秒）；`tetherd hook` 自身最多约 2 秒即退出
 const HOOK_TIMEOUT: u64 = 5;
-/// 读 stdin / 连接管道各自的上限
+/// 读 stdin 的上限
 const IO_LIMIT: Duration = Duration::from_millis(1000);
+/// 连接管道并写入的上限：daemon 忙或 hook 进程启动慢时 1 秒常不够（实测约一成 hook 超过 1 秒）；
+/// 与读 stdin 合计不超过 HOOK_TIMEOUT
+const SEND_LIMIT: Duration = Duration::from_millis(3000);
 const ERROR_PIPE_BUSY: i32 = 231;
 
 // ---------------- `tetherd hook`：由 Claude Code 调用 ----------------
@@ -45,13 +48,13 @@ pub fn run_hook() {
     };
     let Some(msg) = event_msg(session, &read_stdin().unwrap_or_default(), std::env::args().nth(2)) else { return };
     let Ok(line) = serde_json::to_string(&msg) else { return };
-    // 在线程中发送并最多等 IO_LIMIT：daemon 无响应时直接退出进程（线程随之结束），不拖住 Claude
+    // 在线程中发送并最多等 SEND_LIMIT：daemon 无响应时直接退出进程（线程随之结束），不拖住 Claude
     let (tx, rx) = mpsc::channel();
     thread::spawn(move || {
         send_line(&pipe_path(&pipe), &(line + "\n"));
         let _ = tx.send(());
     });
-    let _ = rx.recv_timeout(IO_LIMIT);
+    let _ = rx.recv_timeout(SEND_LIMIT);
 }
 
 /// 由 hook JSON 构造发给 daemon 的消息；事件名优先取命令行参数，否则取 hook_event_name。
@@ -137,9 +140,9 @@ pub fn pipe_env() -> String {
     full.rsplit('\\').next().unwrap_or(&full).to_string()
 }
 
-/// 以文件方式打开命名管道写一行；管道忙时短暂重试，总时长不超过 IO_LIMIT；daemon 未运行直接放弃
+/// 以文件方式打开命名管道写一行；管道忙时短暂重试，总时长不超过 SEND_LIMIT；daemon 未运行直接放弃
 fn send_line(pipe: &str, line: &str) {
-    let deadline = Instant::now() + IO_LIMIT;
+    let deadline = Instant::now() + SEND_LIMIT;
     loop {
         match OpenOptions::new().write(true).open(pipe) {
             Ok(mut f) => {
