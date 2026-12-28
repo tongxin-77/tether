@@ -4,6 +4,29 @@
 
 ## [未发布]
 
+## [0.8.5] - 2026-12-28
+
+### ✨ 新增
+
+- **编辑器标签右键可关闭左边 / 右边 / 全部**
+  - 有未保存修改的标签逐个确认，取消即停止
+  - 终端标签不受影响
+
+### 🔧 变更
+
+- **提交历史改为编辑器中的标签**
+  - 与文件标签并列，打开时不再关闭已打开的文件
+  - 切走再切回保留列表与选中的提交；标签上显示当前分支
+
+### 🐛 修复
+
+- **Claude 完成状态偶发不同步**
+  - hook 连接 Tether 的等待从 1 秒放宽到 3 秒，减少完成事件丢失
+  - 兜底：完成事件仍丢失时，约 5～10 秒内根据 Claude Code 的对话记录补上「已完成」并弹通知；Esc 中断仍回到空闲
+
+- **文件树多选后右键删除只删了一项**
+  - 现在删除全部选中的文件与文件夹，只确认一次
+
 ## [0.8.4] - 2026-12-21
 
 ### ✨ 新增
@@ -480,7 +503,8 @@
 - 拖动侧栏会话到主窗口外，成为只含该会话的独立窗口；关闭后回到主窗口。
 - 应用图标。
 
-[未发布]: https://github.com/tongxin-77/tether/compare/v0.8.4...HEAD
+[未发布]: https://github.com/tongxin-77/tether/compare/v0.8.5...HEAD
+[0.8.5]: https://github.com/tongxin-77/tether/releases/tag/v0.8.5
 [0.8.4]: https://github.com/tongxin-77/tether/releases/tag/v0.8.4
 [0.8.3]: https://github.com/tongxin-77/tether/releases/tag/v0.8.3
 [0.8.2]: https://github.com/tongxin-77/tether/releases/tag/v0.8.2

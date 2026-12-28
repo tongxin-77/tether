@@ -4,6 +4,29 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.8.5] - 2026-12-28
+
+### ✨ Added
+
+- **Close tabs to the left / to the right / all from the editor tab context menu**
+  - Tabs with unsaved changes are confirmed one by one; cancelling stops the rest
+  - The terminal tab is not affected
+
+### 🔧 Changed
+
+- **Commit history is now a tab in the editor**
+  - Sits next to file tabs; opening it no longer closes open files
+  - Keeps the list and selected commit when switching away and back; the tab shows the current branch
+
+### 🐛 Fixed
+
+- **Claude completion status occasionally out of sync**
+  - The hook now waits up to 3 seconds (was 1) to reach Tether, so fewer completion events are lost
+  - Fallback: if a completion event is still lost, "Done" and the notification are restored from the Claude Code transcript within about 5–10 seconds; an Esc interrupt still returns to idle
+
+- **Deleting a multi-selection in the file tree removed only one item**
+  - Now deletes all selected files and folders with a single confirmation
+
 ## [0.8.4] - 2026-12-21
 
 ### ✨ Added
@@ -448,7 +471,8 @@ First release.
 
 - Multi-session terminal whose sessions are held by the background service `tetherd`, with notifications, Claude Code integration, SSH remote sessions, a file tree with transfers and Markdown preview, and detachable session windows.
 
-[Unreleased]: https://github.com/tongxin-77/tether/compare/v0.8.4...HEAD
+[Unreleased]: https://github.com/tongxin-77/tether/compare/v0.8.5...HEAD
+[0.8.5]: https://github.com/tongxin-77/tether/releases/tag/v0.8.5
 [0.8.4]: https://github.com/tongxin-77/tether/releases/tag/v0.8.4
 [0.8.3]: https://github.com/tongxin-77/tether/releases/tag/v0.8.3
 [0.8.2]: https://github.com/tongxin-77/tether/releases/tag/v0.8.2
